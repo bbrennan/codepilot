@@ -14,11 +14,12 @@ from __future__ import annotations
 import fnmatch
 import os
 import re
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import folders
+from .store import Proposal, Store
 from .tools import ToolContext, iter_files
 
 SHOWN_COLUMNS = 300  # a result's text is cut to this many characters around its first match
@@ -201,3 +202,150 @@ def search(ctx: ToolContext, q: Query, glob: str = "", limit: int = 300,
             results.append({"path": ctx.rel(entry.path), "line": n, "text": text, "spans": where,
                             **({"cut": True} if cut else {})})
     return {"results": results, "truncated": False}
+
+
+# -- replace: a plan of changes, one per file, for review (nothing is written here) ---------------------------------
+
+MAX_FILES = 200  # more files than this with matches: narrow the search first
+MAX_BYTES = 1 << 20  # a file larger than this is skipped (each change keeps the whole file twice)
+GROUP = re.compile(r"\$([1-9])")
+
+
+def template(q: Query, pattern: re.Pattern, replacement: str) -> Callable[[re.Match], str]:
+    """What a match becomes. Literal text unless regex is on; then `$1`…`$9` are groups (one digit: `$10` is group 1
+    then "0"), a group that took no part is empty, and every other `$` or backslash is itself."""
+    if not q.regex:
+        return lambda m: replacement
+    parts = GROUP.split(replacement)  # text, group, text, group, …, text
+    wanted = max((int(g) for g in parts[1::2]), default=0)
+    if wanted > pattern.groups:
+        has = f"{pattern.groups} group{'s' if pattern.groups != 1 else ''}" if pattern.groups else "no groups"
+        raise ReplaceError(f"There's no ${wanted} in the replacement's expression: it has {has}.")
+    return lambda m: "".join(p if i % 2 == 0 else (m.group(int(p)) or "") for i, p in enumerate(parts))
+
+
+@dataclass
+class Change:
+    path: str  # as the session names it
+    before: str
+    after: str
+    count: int
+
+
+@dataclass
+class Plan:
+    changes: list[Change] = field(default_factory=list)
+    skipped: list[dict] = field(default_factory=list)  # {path, why}: a file with a match that won't be changed
+
+    @property
+    def matches(self) -> int:
+        return sum(c.count for c in self.changes)
+
+
+def replaced(text: str, pattern: re.Pattern, expand: Callable[[re.Match], str]) -> tuple[str, int]:
+    """The text with each match replaced, line by line as the search matches, every line ending, the byte order mark
+    and the last line kept exactly; and how many matches there were. A match of no characters is left alone."""
+    cut, count = lines(text), 0
+
+    def one(m: re.Match) -> str:
+        nonlocal count
+        if m.end() == m.start():
+            return ""
+        count += 1
+        return expand(m)
+
+    cut.rows = [(pattern.sub(one, body), end) for body, end in cut.rows]
+    return cut.text(), count
+
+
+def plan(ctx: ToolContext, q: Query, replacement: str, glob: str = "", unsaved: Iterable[str] = ()) -> Plan:
+    """One change per file with matches, in the files the search looks in (scan). A file is skipped, and named with
+    the reason, when it holds a match but can't be changed safely here: a link out of the session's folders (never
+    read), over 1 MB, binary, not UTF-8 (writing it back would corrupt it), open with unsaved edits (the search and
+    the change read the disk, not the editor), or a link to a file that is changed under its own name."""
+    pattern = matcher(q)
+    expand = template(q, pattern, replacement)
+    quick, unsaved = prefilter(q), set(unsaved)
+    out, owners = Plan(), {}  # owners: each changed file's real path, and the name it's changed under
+
+    def holds_match(data: bytes) -> bool:
+        return any(spans(pattern, line) for line in _bodies(data.decode("utf-8", "replace")))
+
+    for entry in scan(ctx, glob):
+        shown = ctx.rel(entry.path)
+        if entry.skip:
+            out.skipped.append({"path": shown, "why": entry.skip})
+            continue
+        try:
+            if entry.path.stat().st_size > MAX_BYTES:
+                rows = _rows(entry.path, quick)
+                if rows is not None and any(spans(pattern, line) for line in rows):
+                    out.skipped.append({"path": shown, "why": "over 1 MB"})
+                continue
+            data = entry.path.read_bytes()
+        except OSError:
+            continue
+        if b"\0" in data[:8000]:
+            if holds_match(data):
+                out.skipped.append({"path": shown, "why": "binary"})
+            continue
+        try:
+            text = data.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            if holds_match(data):
+                why = f"not UTF-8 text (byte {exc.start} is 0x{data[exc.start]:02x})"
+                out.skipped.append({"path": shown, "why": why})
+            continue
+        if quick is not None and not quick(text):
+            continue
+        after, count = replaced(text, pattern, expand)
+        if not count:
+            continue
+        if shown in unsaved:
+            out.skipped.append({"path": shown, "why": "has unsaved edits in the editor"})
+            continue
+        real = entry.path.resolve()
+        if real in owners:
+            out.skipped.append({"path": shown, "why": f"the same file as {owners[real]}"})
+            continue
+        owners[real] = shown
+        if after == text:  # every match replaced by itself
+            continue
+        if len(out.changes) == MAX_FILES:
+            raise ReplaceError(f"That would change more than {MAX_FILES} files. Narrow it with files to include "
+                               "(e.g. src/*.py) or a longer search text, then preview again.")
+        out.changes.append(Change(shown, text, after, count))
+    return out
+
+
+def label(q: Query, replacement: str) -> str:
+    """What the change says it is, in the Review tab and the Changes view: the replacement, and the switches on."""
+    on = [name for name, flag in (("regular expression", q.regex), ("match case", q.case), ("whole word", q.word))
+          if flag]
+    return f'Replace "{q.text}" with "{replacement}"' + (f" ({', '.join(on)})" if on else "")
+
+
+def superseded_by_preview(store: Store, sid: str) -> list[int]:
+    """A new preview replaces every change an earlier one left waiting (not codepilot's): it is what you want now."""
+    old = [p.id for p in store.list_proposals(sid) if p.status == "pending" and p.source == "user"]
+    for pid in old:
+        store.set_proposal_status(pid, "superseded")
+    return old
+
+
+def propose(ctx: ToolContext, planned: Plan, reason: str) -> list[Proposal]:
+    """The plan as changes waiting for review, one per file, made by the user. Each is the whole file, before and
+    after: unique by construction, so applying it checks the file is still exactly as previewed. Never applied here,
+    whatever auto-apply says: replace is reviewed like any change."""
+    superseded_by_preview(ctx.store, ctx.session_id)
+    return [ctx.store.add_proposal(ctx.session_id, c.path, c.before, c.after, reason, source="user")
+            for c in planned.changes]
+
+
+def outcome_note(p: Proposal) -> str | None:
+    """What codepilot is told, in the next turn context, of a change the user made: that they applied it, in their
+    words, never as if codepilot had proposed it. Rejected, superseded, outdated or undone ones are nothing it did or
+    needs: it reads a file before changing it, and a change made against an old version fails cleanly."""
+    if p.status != "applied":
+        return None
+    return f"The user replaced text in {p.path} themselves (change #{p.id}: {p.reason})."

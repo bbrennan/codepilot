@@ -421,3 +421,26 @@ def test_nothing_the_model_can_reach_imports_the_users_git_actions(module):
     names = {a.name for n in ast.walk(tree) if isinstance(n, (ast.Import, ast.ImportFrom)) for a in n.names}
     froms = {n.module or "" for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)}
     assert "gitwork" not in names and not any("gitwork" in m for m in froms), module
+
+
+def test_an_auto_applied_change_puts_your_waiting_replacement_of_that_file_out_of_date(ctx):
+    """Spec search-replace: a whole-file change can't apply once anything else changed the file. Said at once, so the
+    Search view can offer to preview it again, not at a later Apply that fails."""
+    from codepilot import replace as rp
+
+    q = rp.Query("add")
+    [mine] = rp.propose(ctx, rp.plan(ctx, q, "plus", "agent/*"), rp.label(q, "plus"))
+    ctx.auto_apply = True
+    msg = propose_edit(ctx, "agent/core.py", "a - b", "a + b", "fix")
+    assert msg.startswith("Applied change")
+    assert ctx.store.get_proposal(mine.id).status == "outdated"
+    told = [e["proposal"] for e in ctx.events if e["type"] == "proposal" and e["proposal"]["id"] == mine.id]
+    assert told and told[-1]["status"] == "outdated" and told[-1]["source"] == "user"
+
+
+def test_a_new_version_of_codepilots_change_never_supersedes_yours(ctx):
+    content = (ctx.root / "agent" / "core.py").read_text()
+    mine = ctx.store.add_proposal(ctx.session_id, "agent/core.py", content, content.replace("add", "plus"),
+                                  'Replace "add" with "plus"', source="user")
+    propose_edit(ctx, "agent/core.py", content, content.replace("a - b", "a + b"), "fix")
+    assert ctx.store.get_proposal(mine.id).status == "pending"

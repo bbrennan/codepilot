@@ -19,8 +19,8 @@ from pathlib import Path
 from typing import Any
 
 from . import (approval_policy, checkpoints, checks, folders, gitstate, images, mentions, models, modes, plans, prompts,
-               repomap, router, skills, spec_profiles, spec_reminder, spec_runs, specs, spend, steering, task_tests,
-               unanswered, verification, webtools)
+               replace, repomap, router, skills, spec_profiles, spec_reminder, spec_runs, specs, spend, steering,
+               task_tests, unanswered, verification, webtools)
 from .bedrock import BedrockError, make_client
 from .config import Config
 from .context import CLEARED_PREFIX, ContextManager, is_overflow
@@ -446,6 +446,10 @@ class Agent:
             self.store.mark_receipt_told(receipt["id"])  # a stale one is never worth telling
         outcomes = self.store.take_unreported_outcomes(sess.id)
         for p in outcomes:
+            if p.source == "user":  # the user's own replacement (replace.py): only an applied one, in their words
+                if mine := replace.outcome_note(p):
+                    lines.append(mine)
+                continue
             note = {"outdated": f"Proposal #{p.id} ({p.path}) is outdated: the file changed, so it can no longer be "
                                 "applied. Propose it again against the current file if it's still needed.",
                     "superseded": f"Proposal #{p.id} ({p.path}) was replaced by your newer proposal for the same "

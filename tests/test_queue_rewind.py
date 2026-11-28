@@ -172,3 +172,33 @@ def test_rewind_stops_without_rewinding_when_undoing_fails(cfg, store, repo):
     error = next(e["message"] for e in events if e["type"] == "error")
     assert "Undid 1 of 2 file changes" in error and "agent/core.py" in error
     assert len(store.messages(sess.id)) == before  # the conversation is left as it was
+
+
+def _my_replacement(store, sess, repo, text, with_, glob):
+    from codepilot import replace as rp
+    from codepilot.tools import ToolContext
+
+    ctx = ToolContext(root=repo.resolve(), cfg=None, store=store, session_id=sess.id)
+    q = rp.Query(text)
+    return rp.propose(ctx, rp.plan(ctx, q, with_, glob), rp.label(q, with_))
+
+
+def test_edit_or_retry_keeps_your_waiting_replacement_and_offers_to_undo_an_applied_one(cfg, store, repo):
+    """Spec search-replace 3.3. Edit and Retry discard waiting changes made since the message: codepilot's, not yours.
+    An applied replacement is one of the changes they offer to undo."""
+    from codepilot import checkpoints
+    from codepilot.tools import apply_proposal
+
+    llm = FakeLLM([[tool_use("t1", "propose_edit", path="agent/core.py", old_text="a - b", new_text="a + b")],
+                   [{"text": "proposed"}], [{"text": "again"}]])
+    agent = Agent(cfg, store, llm=llm)
+    sess = store.create_session(str(repo), "main")
+    mid = next(e["mid"] for e in list(agent.chat(sess.id, "fix it")) if e["type"] == "turn")
+    [applied] = _my_replacement(store, sess, repo, "test_add", "test_sum", "tests/*")
+    store.record_applied(applied.id, *apply_proposal(repo.resolve(), applied))
+    [waiting] = _my_replacement(store, sess, repo, "add", "plus", "agent/*")
+    assert [p.id for p in checkpoints.since(store, sess.id, mid)] == [applied.id]
+    events = list(agent.rewind(sess.id, mid, "fix it, differently"))
+    status = {p.id: p.status for p in store.list_proposals(sess.id)}
+    assert status[1] == "discarded" and status[waiting.id] == "pending" and status[applied.id] == "applied"
+    assert next(e["ids"] for e in events if e["type"] == "proposals_changed") == [1]

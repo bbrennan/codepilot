@@ -71,6 +71,14 @@ def test_a_task_with_nothing_to_test_says_why(setup):
     assert ctx.events[-1]["untested"] == "documentation only"
 
 
+def test_your_own_waiting_replacement_doesnt_hold_up_a_task(setup):
+    """Spec search-replace: it's waiting for you, not codepilot's work; codepilot's tests run on the disk."""
+    cfg, store, repo, sess = setup
+    store.add_proposal(sess.id, "agent/core.py", "a - b", "a + b", 'Replace "a - b" with "a + b"', source="user")
+    out, err, spec, _ = done(setup, tests=["tests/test_core.py"])
+    assert not err and spec.tasks[0].status == "done"
+
+
 def test_changes_waiting_for_review_are_not_tested_so_it_waits(setup):
     cfg, store, repo, sess = setup
     store.add_proposal(sess.id, "agent/core.py", "a - b", "a + b", "fix")

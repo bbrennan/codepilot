@@ -74,15 +74,26 @@
     <section class="view" data-view="search">
       <div class="view-head"><span>Search</span></div>
       <div class="view-body pad">
-        <div class="grep-box">
-          <input class="field" id="grepInput" placeholder="Search" spellcheck="false" aria-describedby="grepStatus">
-          <div class="grep-opts" role="group" aria-label="Search options">
-            <button class="grep-opt" id="grepCase" aria-pressed="false" aria-label="Match case" title="Match case">Aa</button>
-            <button class="grep-opt" id="grepWord" aria-pressed="false" aria-label="Whole word" title="Whole word"><u>ab</u></button>
-            <button class="grep-opt" id="grepRegex" aria-pressed="false" aria-label="Regular expression" title="Regular expression">.*</button>
+        <div class="grep-form">
+          <button class="grep-chev" id="replaceToggle" aria-expanded="false" aria-controls="replaceRow" aria-label="Replace" title="Replace" data-icon="chevron"></button>
+          <div class="grep-fields">
+            <div class="grep-box">
+              <input class="field" id="grepInput" placeholder="Search" spellcheck="false" aria-describedby="grepStatus">
+              <div class="grep-opts" role="group" aria-label="Search options">
+                <button class="grep-opt" id="grepCase" aria-pressed="false" aria-label="Match case" title="Match case">Aa</button>
+                <button class="grep-opt" id="grepWord" aria-pressed="false" aria-label="Whole word" title="Whole word"><u>ab</u></button>
+                <button class="grep-opt" id="grepRegex" aria-pressed="false" aria-label="Regular expression" title="Regular expression">.*</button>
+              </div>
+            </div>
+            <div id="replaceRow" hidden>
+              <input class="field" id="replaceInput" placeholder="Replace" spellcheck="false" aria-label="Replace with" title="With regular expression on, $1 to $9 are its groups">
+              <div class="replace-acts"><button class="btn sm" id="replaceBtn" disabled title="Make the changes, for you to review in the Review tab: nothing is written until you apply them">Preview replace</button></div>
+              <div class="hint" id="replaceNote"></div>
+              <div id="replaceSkipped"></div>
+            </div>
+            <input class="field" id="grepGlob" placeholder="files to include, e.g. *.py" spellcheck="false">
           </div>
         </div>
-        <input class="field" id="grepGlob" placeholder="files to include, e.g. *.py" spellcheck="false">
         <div class="hint" id="grepStatus"></div>
         <div id="grepResults"></div>
       </div>
@@ -98,7 +109,7 @@
     <section class="view" data-view="changes">
       <div class="view-head"><span>Changes</span><div class="actions"><button class="icon-btn sm" id="refreshGitBtn" title="Refresh" data-icon="refresh"></button></div></div>
       <div class="view-body">
-        <div class="group-head">Proposed by codepilot</div><div id="proposalList"></div>
+        <div class="group-head" id="proposalsHead">Proposed by codepilot</div><div id="proposalList"></div>
         <div class="group-head">Working tree <span class="muted" id="gitBranch"></span></div><div id="gitList"></div>
       </div>
     </section>

@@ -117,6 +117,7 @@ class Proposal:
     check_text: str | None = None
     applied_at: float | None = None  # when it was applied: undo goes newest-applied first, not by number
     advice: list | None = None  # what the package guard found about dependencies this change adds
+    source: str = "agent"  # who made it: "agent" (codepilot proposed it) or "user" (the Search view's replace)
 
 
 def _encode(obj: Any) -> Any:
@@ -170,7 +171,8 @@ class Store:
         wanted = {"sessions": [("mode", "TEXT NOT NULL DEFAULT 'act'"), ("context_state", "TEXT"),
                                ("model", "TEXT NOT NULL DEFAULT ''"), ("folders", "TEXT NOT NULL DEFAULT '[]'")],
                   "proposals": [("before_text", "TEXT"), ("after_text", "TEXT"), ("check_text", "TEXT"),
-                                ("applied_at", "REAL"), ("advice", "TEXT")],
+                                ("applied_at", "REAL"), ("advice", "TEXT"),
+                                ("source", "TEXT NOT NULL DEFAULT 'agent'")],
                   "usage": [("local", "INTEGER NOT NULL DEFAULT 0"), ("rewound", "INTEGER NOT NULL DEFAULT 0")]}
         with self._lock, self._db:
             for table, cols in wanted.items():
@@ -340,12 +342,12 @@ class Store:
     # -- proposals ------------------------------------------------------------------------------
 
     def add_proposal(self, sid: str, path: str, old_text: str, new_text: str, reason: str,
-                     pid: int | None = None) -> Proposal:
+                     pid: int | None = None, source: str = "agent") -> Proposal:
         with self._lock, self._db:
             cur = self._db.execute(
-                "INSERT INTO proposals (id, session_id, path, old_text, new_text, reason, created)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (pid, sid, path, old_text, new_text, reason, time.time()),
+                "INSERT INTO proposals (id, session_id, path, old_text, new_text, reason, created, source)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (pid, sid, path, old_text, new_text, reason, time.time(), source),
             )
         return self.get_proposal(cur.lastrowid)
 
@@ -356,7 +358,7 @@ class Store:
             raise KeyError(f"no proposal {pid}")
         return Proposal(row["id"], row["session_id"], row["path"], row["old_text"], row["new_text"],
                         row["reason"], row["status"], row["before_text"], row["after_text"], row["check_text"],
-                        row["applied_at"], json.loads(row["advice"]) if row["advice"] else [])
+                        row["applied_at"], json.loads(row["advice"]) if row["advice"] else [], row["source"])
 
     def list_proposals(self, sid: str) -> list[Proposal]:
         with self._lock:
@@ -384,10 +386,11 @@ class Store:
         return row["created"] if row else None
 
     def discard_pending_since(self, sid: str, since: float) -> list[int]:
-        """Pending proposals made at or after `since` (the conversation was rewound past them)."""
+        """codepilot's pending proposals made at or after `since` (the conversation was rewound past them). The user's
+        own (a replacement waiting for review) don't belong to the conversation, so they stay."""
         with self._lock, self._db:
             rows = self._db.execute("SELECT id FROM proposals WHERE session_id = ? AND status = 'pending' "
-                                    "AND created >= ?", (sid, since)).fetchall()
+                                    "AND source != 'user' AND created >= ?", (sid, since)).fetchall()
             ids = [r["id"] for r in rows]
             self._db.executemany("UPDATE proposals SET status = 'discarded', reported = 1 WHERE id = ?",
                                  [(i,) for i in ids])
@@ -408,6 +411,11 @@ class Store:
             self._db.execute("UPDATE proposals SET status = 'applied', reported = 0, before_text = ?, after_text = ?, "
                              "check_text = ?, applied_at = ? WHERE id = ?",
                              (before, after, check or None, time.time(), pid))
+
+    def mark_reported(self, pid: int) -> None:
+        """The model has heard this proposal's outcome (an auto-applied change, told in its tool result)."""
+        with self._lock, self._db:
+            self._db.execute("UPDATE proposals SET reported = 1 WHERE id = ?", (pid,))
 
     def take_unreported_outcomes(self, sid: str) -> list[Proposal]:
         """Proposals the user has acted on since the model last heard about them."""

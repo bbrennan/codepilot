@@ -74,7 +74,7 @@ def test_routes_that_parse_the_body_first_reject_bad_json_with_400(api):
     """The sweep above only proves "not 500". These routes read the body before anything else, so a bad body must
     be a 400 specifically: reverting json_body/HANDLERS turns each into a 500."""
     client, sid = api
-    for path in ("approve", "queue", "rewind", "compact", "run", "fs", "chat"):
+    for path in ("approve", "queue", "rewind", "compact", "run", "fs", "chat", "replace"):
         for body in (b"{not json", b"[1]", b'"str"'):
             r = client.post(f"/api/sessions/{sid}/{path}", content=body,
                             headers={**H, "content-type": "application/json"})

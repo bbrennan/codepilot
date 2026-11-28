@@ -284,7 +284,7 @@ async function openSession(sid) {
   state.replaying = true; // (progress.js: a replayed plan doesn't switch the sidebar)
   try { for (const ev of data.events) render(ev, true); } finally { state.replaying = false; }
   // Changes are redrawn where they were proposed (proposal_ref); anything still waiting that wasn't goes last.
-  for (const p of data.proposals) if (p.status === "pending" && !$(`${CHAT_AND_PROGRESS} [data-prop="${p.id}"]`)) renderProposalCard(p);
+  for (const p of data.proposals) if (p.status === "pending" && byCodepilot(p) && !$(`${CHAT_AND_PROGRESS} [data-prop="${p.id}"]`)) renderProposalCard(p);
   state.approval = null; state.allow = data.allow || []; state.receipt = data.receipt; state.verifying = null;
   state.taint = data.taint || []; renderTaintChip();
   if (data.pending) render({ type: "approval_needed", tools: data.pending }, true);
@@ -297,7 +297,7 @@ async function openSession(sid) {
   loadSteering(true);
   // As when its last turn ended: changes it left waiting carry on once reviewed, and a spec task that ended while you
   // were away ends on its card (specrun.js).
-  const waiting = data.proposals.filter((p) => p.status === "pending").map((p) => p.id);
+  const waiting = data.proposals.filter((p) => p.status === "pending" && byCodepilot(p)).map((p) => p.id); // (yours wait for you)
   if (waiting.length && !data.busy) { state.awaitingReview = sid; state.reviewBatch = new Set(data.review_batch || waiting); }
   if (!data.busy && specRunGoing()) afterSpecTurn();
   followIfRunning(sid, data.busy);
@@ -899,6 +899,7 @@ function renderReviewBar() {
     $("#rbRejectAll").onclick = () => bulkProposals("reject");
   }
   window.gitBusyChanged?.(); // gitview.js: a turn waiting for approval hasn't finished, so Commit waits too
+  window.replaceChangesChanged?.(); // searchview.js: a replacement of yours that went out of date says so
 }
 // When you've decided every change codepilot was waiting on (and applied at least one), it carries on by itself.
 const REVIEW_DONE = "I've reviewed your proposed changes (the outcome of each is above). Continue: verify what was applied, for example by running the relevant tests, then carry on with the task. If nothing is left to do, say so briefly.";
@@ -906,7 +907,7 @@ function maybeResumeAfterReview() {
   const sid = state.sid;
   if (!sid || state.awaitingReview !== sid || state.streams.has(sid) || state.approval) return;
   const props = [...state.proposals.values()];
-  if (props.some((p) => p.status === "pending")) return;
+  if (props.some((p) => p.status === "pending" && byCodepilot(p))) return; // (your replacements are yours to decide)
   state.awaitingReview = null;
   if (!props.some((p) => p.status === "applied" && state.reviewBatch?.has(p.id))) { // all rejected: wait for you
     if (specRunGoing()) afterSpecTurn(); // specrun.js: its task ends there, not waiting for a review that's done
@@ -944,13 +945,18 @@ async function proposalAction(p, action) {
     for (const o of r.outdated || []) { state.proposals.set(o.id, o); refreshProposalViews(o.id); }
     if (action === "apply" && r.checks) activity("error", "checks", r.path, r.checks);
     return true;
-  } catch (err) { toast(`#${p.id} ${p.path}: ${err.message}`, true); if (action === "apply") p.status = "failed"; return false; }
+  } catch (err) { toast(`#${p.id} ${p.path}: ${err.message}`, true, window.replaceFailAction?.(p)); if (action === "apply") p.status = p.source === "user" && err.status === 409 ? "outdated" : "failed"; return false; }
 }
 async function bulkProposals(action) {
-  const pend = [...state.proposals.values()].filter((p) => p.status === "pending");
+  const waiting = [...state.proposals.values()].filter((p) => p.status === "pending");
+  const pend = window.applyOrder?.(waiting) ?? waiting; // searchview.js: codepilot's first, then yours
   let ok = 0;
-  for (const p of pend) { if (await proposalAction(p, action)) ok++; refreshProposalViews(p.id); }
+  for (const p of pend) {
+    if (state.proposals.get(p.id)?.status !== "pending") continue; // went out of date as an earlier one was applied
+    if (await proposalAction(p, action)) ok++; refreshProposalViews(p.id);
+  }
   toast(`${action === "apply" ? "Applied" : "Rejected"} ${ok} of ${pend.length} change${pend.length > 1 ? "s" : ""}`);
+  if (action === "apply") window.afterApplyAll?.(pend); // searchview.js: yours that went out of date, to preview again
   loadGit(); reloadOpenFiles(pend);
 }
 function reloadOpenFiles(props) {
@@ -1043,6 +1049,7 @@ function renderProposalList() {
   const list = [...state.proposals.values()].reverse();
   const pending = list.filter((p) => p.status === "pending").length;
   $("#changesBadge").hidden = !pending; $("#changesBadge").textContent = pending; window.a11y?.viewChanged(); // (its name and count)
+  $("#proposalsHead").textContent = list.some((p) => !byCodepilot(p)) ? "Waiting for review" : "Proposed by codepilot";
   $("#proposalList").innerHTML = list.map((p) => `<div class="row" data-prop-open="${p.id}">${icon("diff")}<span class="name">${esc(base(p.path))} <span class="muted">#${p.id}</span></span>${p.status === "applied" ? `<button class="icon-btn sm hover-act" data-revert="${p.id}" title="Undo">${icon("history")}</button>` : ""}<span class="status ${p.status}">${p.status}</span></div>`).join("")
     || `<div class="hint" style="padding:0 14px">Nothing proposed yet. Diffs codepilot suggests show up here for review.</div>`;
 }
@@ -1069,7 +1076,11 @@ document.addEventListener("click", async (e) => {
     for (const o of p.outdated || []) { state.proposals.set(o.id, o); refreshProposalViews(o.id); } // older versions of it
     toast({ apply: `Applied #${p.id} to ${p.path}`, reject: `Rejected #${p.id}`, revert: `Undid #${p.id}; ${p.path} restored` }[action]);
     if (action === "apply" && p.checks) { toast(`Checks found issues in ${p.path}; codepilot will see them next turn`, true); activity("error", "checks", p.path, p.checks); }
-  } catch (err) { toast(err.message, true); if (action === "apply") { const p = state.proposals.get(+id); if (p) p.status = "failed"; } }
+  } catch (err) {
+    const p = state.proposals.get(+id);
+    toast(err.message, true, window.replaceFailAction?.(p));
+    if (action === "apply" && p) p.status = p.source === "user" && err.status === 409 ? "outdated" : "failed";
+  }
   refreshProposalViews(+id); loadGit();
   const p = state.proposals.get(+id);
   const tab = state.tabs.find((t) => t.id === "file:" + p?.path); if (tab) { tab.content = null; if (state.active === tab.id) openFile(tab.path); }
@@ -1371,7 +1382,7 @@ function render(ev, replay) {
       endText();
       const known = state.proposals.get(ev.proposal.id);
       state.proposals.set(ev.proposal.id, { ...known, ...ev.proposal, diff: ev.proposal.diff || known?.diff || "" });
-      if ($(`${CHAT_AND_PROGRESS} [data-prop="${ev.proposal.id}"]`)) refreshProposalViews(ev.proposal.id); // e.g. superseded
+      if ($(`${CHAT_AND_PROGRESS} [data-prop="${ev.proposal.id}"]`) || !byCodepilot(ev.proposal)) refreshProposalViews(ev.proposal.id); // e.g. superseded; yours are never a chat row
       else { renderProposalCard(state.proposals.get(ev.proposal.id)); foldChangeStep(ev.proposal.id); renderProposalList(); renderReviewBar(); }
       break;
     }
@@ -1424,6 +1435,9 @@ function diffStat(diff) {
   for (const l of (diff || "").split("\n")) { if (l.startsWith("+") && !l.startsWith("+++")) a++; else if (l.startsWith("-") && !l.startsWith("---")) d++; }
   return { a, d, html: `<span class="dstat"><span class="a">+${a}</span> <span class="d">−${d}</span></span>` };
 }
+// Who made a change: codepilot, or you (a replacement from the Search view). Only codepilot's are its work: a chat
+// row, the review it waits on before carrying on, a spec task's changes. Yours wait for you alone.
+const byCodepilot = (p) => p?.source !== "user";
 function renderProposalCard(p) {
   // Compact in the chat: one line with its status; the diff is a click away, and review happens in the bar/tab.
   return add(`<details class="card prop" data-prop="${p.id}"><summary class="hd">${icon("edit")}<span class="path" data-prop-open="${p.id}" title="Open in Review">${esc(p.path)}</span>${depMark(p)}${diffStat(p.diff).html}<span class="muted">#${p.id}</span><span class="status ${p.status}" title="${esc(STATUS_TIPS[p.status] || "")}">${p.status}</span><span class="spacer"></span>
@@ -1516,7 +1530,7 @@ async function streamTo(sid, url, body) {
     if (follow) { if (sid === state.sid) await openSession(sid).catch(() => null); return; } // redraw it whole
     notifyDone(sid);
     if (sid === state.sid) {
-      const pending = [...state.proposals.values()].filter((p) => p.status === "pending");
+      const pending = [...state.proposals.values()].filter((p) => p.status === "pending" && byCodepilot(p));
       if (pending.length) { state.awaitingReview = sid; state.reviewBatch = new Set(pending.map((p) => p.id)); }
     }
     if (sid === state.sid && (specRunGoing() || state.tabs.some((t) => t.kind === "spec") || $(".view.on")?.dataset.view === "specs")) afterSpecTurn();

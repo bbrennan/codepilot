@@ -149,7 +149,7 @@ async function afterSpecTurn() {
   if (!item) { state.specRun = null; return; }
   const spec = findSpec(run.spec), task = spec?.tasks.find((t) => t.id === item.id);
   const el = going.card.querySelector(":scope > .plan-list > .pi.doing");
-  const pending = [...state.proposals.values()].some((p) => p.status === "pending");
+  const pending = [...state.proposals.values()].some((p) => p.status === "pending" && byCodepilot(p)); // (not yours)
   const tests = testNote(going, el);
   const note = (...parts) => parts.filter(Boolean).join(" · ");
   if (going.receipt !== undefined) run.receipt = going.receipt; // (a Retry's turn has its own)

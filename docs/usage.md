@@ -167,7 +167,7 @@ changes, and commits, staging or resets you make in the terminal, within a disk 
 waits for the next reload of the list: a file that is neither open nor already changed, edited in place by a program
 outside codepilot. ↻ in the Changes view reloads it.
 
-### Search
+### Search and replace
 
 The **Search** view (its icon in the activity bar) looks through every folder of the session, main first:
 the files git would list (`.gitignore` is honoured in a checkout), hidden folders such as `.github/` included, binary
@@ -183,6 +183,31 @@ A match is at least one character: `^` alone finds nothing, and `a*` finds runs 
 around its first match. An expression that isn't valid says why under the box (a screen reader hears it) and nothing
 is searched. The list stops at 300 lines and says so; narrow the search to see the rest. Click a line, or press
 Enter on it, to open the file there. This is your own search: codepilot's `search_code` tool is separate.
+
+**Replace** (the chevron left of the box) adds a **Replace** field and a **Preview replace** button. Preview replace
+writes nothing: it makes one change per file with matches, for you to review like codepilot's, and opens the Review
+tab on them. Apply them one by one or with **Apply all**, reject them, and **Undo** an applied one, as any change; a
+toast says how many matches in how many files. It uses the text, the switches and **files to include** as they are
+when you press it, and covers every match in every file, even past the 300 lines the list shows (the status line and
+the toast say so). It never applies by itself, even with **auto-apply edits** ticked or `CODEPILOT_AUTO_APPLY=1`. With
+**.\*** on, `$1` to `$9` in the replacement are the expression's groups (one digit: `$10` is group 1 then `0`; a group
+that took no part is empty, and naming one the expression doesn't have is refused). Any other `$`, and every
+backslash, is itself; without **.\***, the replacement is plain text.
+
+A file is changed line by line, as it was searched, and keeps its line endings, its byte order mark and whether it
+ends with a newline. Some files with matches aren't changed, and are named under the button with the reason: binary
+files, files that aren't UTF-8 (writing them back would corrupt them), files over 1 MB, files open with unsaved edits
+(the search reads the disk: save first), and links to files outside the session's folders. More than 200 files is
+refused with how to narrow it. A second preview replaces what the first left waiting.
+
+These changes are yours, not codepilot's: they aren't rows in the chat or in Progress, codepilot doesn't wait on them
+to carry on after a review and a spec run doesn't pause for them, **Verify** leaves them out, and Edit or Retry on a
+message leaves them waiting (an applied one is offered for undo with the rest). codepilot is told, at your next
+message, of each one you applied ("the user replaced text in …"), and of nothing else about them. Each change is the
+whole file as previewed, so it applies only while the file is exactly as it was: once anything else changes the file
+(you, codepilot, another program), it's out of date, and the Search view says so with **Preview again**. **Apply all**
+applies codepilot's changes first and then yours: if codepilot changed the same file, yours is out of date, said in a
+notification with **Preview again**, which takes codepilot's change in.
 
 ### Tabs come back
 

@@ -312,7 +312,9 @@ def _run_all(root: Path, copy: Copy, cfg: Config, receipt: Receipt, runner, canc
 
 
 def pending_of(store, sid: str) -> list[Proposal]:
-    return [p for p in store.list_proposals(sid) if p.status == "pending"]
+    """codepilot's changes waiting for review: a receipt tells it how "your pending changes" did, so the user's own
+    (a replacement from the Search view) are neither tested nor counted in the fingerprint."""
+    return [p for p in store.list_proposals(sid) if p.status == "pending" and p.source != "user"]
 
 
 def current_fingerprint(store, sid: str) -> str | None:
