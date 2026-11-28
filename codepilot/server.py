@@ -33,7 +33,7 @@ from starlette.routing import Mount, Route, WebSocketRoute
 
 from .http_input import HANDLERS, json_body
 from . import (checkpoints, checks, diagnostics, folders, github, gitkeep, gitwork, images, mentions, models, modes,
-               plans, skills, spec_runs, specs, steering, textfile, traces, uploads, verification, version)
+               plans, replace, skills, spec_runs, specs, steering, textfile, traces, uploads, verification, version)
 from .agent import Agent, history_events
 from .config import TIER_CHOICES, TIERS, Config
 from .static_files import RevalidatedStaticFiles
@@ -50,7 +50,6 @@ from .tools import (
     detect_test_cmd,
     proposal_view,
     revert_proposal,
-    search_code,
     trace_roots,
     unified_diff,
 )
@@ -81,6 +80,7 @@ def create_app(cfg: Config, store: Store | None = None, agent: Agent | None = No
     busy: set[str] = set()
     busy_lock = threading.Lock()
     applying: set[int] = set()  # proposals being applied right now (only touched on the event loop)
+    searches: dict[str, int] = {}  # each session's latest Search view search (only set on the event loop)
     term_token = secrets.token_urlsafe(32)  # new every launch; embedded in the page, required by terminal routes
     from .terminal import TerminalManager
 
@@ -620,23 +620,21 @@ def create_app(cfg: Config, store: Store | None = None, agent: Agent | None = No
                              "left": [_item_json(i) for i in left], "message": checkpoints.summary(reverted, left)})
 
     async def grep(request: Request) -> Response:
+        """The Search view (replace.py: the same matcher and files as Preview replace, not the model's search_code)."""
         ctx = ctx_for(request.path_params["sid"])
-        q = request.query_params.get("q", "")
-        if not q:
+        params = request.query_params
+        if not params.get("q", ""):
             return JSONResponse({"results": []})
+        q = replace.Query(params["q"], **{k: params.get(k) == "1" for k in ("regex", "case", "word")})
+        sid = ctx.session_id
+        mine = searches[sid] = searches.get(sid, 0) + 1  # a newer search in this session stops this one
         try:
-            re.compile(q)
-            pattern = q
-        except re.error:
-            pattern = re.escape(q)
-        glob = request.query_params.get("glob", "")
-        out = await run_in_threadpool(search_code, ctx, pattern, ".", glob, 300)
-        results = []
-        for line in out.splitlines():
-            m = re.match(r"^(.+?):(\d+): (.*)$", line)
-            if m:
-                results.append({"path": m.group(1), "line": int(m.group(2)), "text": m.group(3)})
-        return JSONResponse({"results": results, "truncated": "limit reached" in out})
+            pattern = replace.matcher(q)
+            found = await run_in_threadpool(replace.search, ctx, q, params.get("glob", "").strip(), 300,
+                                            lambda: searches.get(sid) != mine)
+        except replace.ReplaceError as exc:
+            return err(str(exc))
+        return JSONResponse({**found, "matches_empty": replace.matches_empty(pattern)})
 
     async def approve(request: Request) -> Response:
         sid = request.path_params["sid"]
