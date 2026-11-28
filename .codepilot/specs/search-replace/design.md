@@ -70,12 +70,26 @@ changes for the search. (`_is_binary` stays private: `scan` uses git's 8,000-byt
 
 ## Front end: `static/searchview.js` (new, loaded after `app.js`)
 
-The Search view's code moves here from `app.js` (`runGrep` and its listeners, app.js:988–1009), unchanged, first. Then:
+The Search view's code moves here from `app.js` (`runGrep` and its listeners), unchanged, first. Then:
+
+- **Late answers are dropped.** `runGrep` drew whichever answer arrived last, so a slow answer could replace a newer
+  one, or show another session's files after a switch. Each search gets a number, and an answer is drawn only if it is
+  the newest one's and for the session still shown; `openSession` calls `searchSessionChanged()`, which clears the list
+  and searches the box's text in the new session.
+- **By keyboard.** `a11y.js` decorates `.grep-file > .row` and `.grep-hit` by selector, so the move keeps them as
+  they were (the classes don't change). The switches are real buttons with `aria-label` and `aria-pressed`. A bad
+  expression sets `aria-invalid` on the box (described by `#grepStatus`) and is announced once, politely, through
+  `a11y.announce`, not again at each key while it stays wrong.
+- **What's shown.** A line is shown without its indent; one whose first match is far along (or that the server cut)
+  starts a little before it after "…", so a 180px sidebar doesn't hide what matched. The status line says when the list
+  stops at 300.
 
 - `index.html`: inside the search box's row, three `.chip-btn` toggles (`Aa`, `ab` underlined, `.*`) with `title`s and
   `aria-pressed`; a second field "Replace with" and a **Preview replace** button, shown when a chevron beside the
   search box is opened (state remembered in `localStorage["cp-search"]` with the three switches).
 - Results use the returned spans for `<mark>`; a bad expression shows its message in `#grepStatus` in `--err`.
+  The three switches sit inside the right end of the box (`.grep-opt`, not `.chip-btn`, whose 24px squares wouldn't
+  leave room to read what's typed at 180px).
 - **Preview replace** posts, then for each returned proposal `state.proposals.set(id, p)`, calls `renderProposalList()`
   and `renderReviewBar()`, opens `openReview(firstId)`, and toasts `12 changes in 5 files to review`; skipped files are
   listed under the button with their reasons. The button is disabled with no search text or no results.
