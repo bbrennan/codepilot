@@ -207,7 +207,7 @@ def test_the_search_view_finds_text_in_an_added_folder(page, server, session, tm
     row = page.locator("#grepResults .row", has_text="app.py")
     row.wait_for()
     assert row.locator(".meta").text_content() == "api/src"
-    page.locator("#grepResults .grep-hit").first.click()
+    page.locator("#grepResults .grep-hit[data-gpath$='/app.py']").first.click()  # (case is ignored: "import" matches)
     page.locator("#editor code", has_text="PORT = 8000").wait_for()
 
 
