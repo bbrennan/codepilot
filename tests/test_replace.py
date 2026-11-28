@@ -201,3 +201,153 @@ def test_a_search_stops_when_a_newer_one_starts(ctx):
     looked = []
     out = replace.search(ctx, Query("needle"), "f*.txt", cancelled=lambda: looked.append(1) or len(looked) > 2)
     assert out["cancelled"] is True and len(out["results"]) == 2
+
+
+# -- task 2.1: plan a replacement ------------------------------------------------------------------------------------
+
+
+def planned(ctx, text, with_, glob="", unsaved=(), **switches):
+    return replace.plan(ctx, Query(text, **switches), with_, glob, unsaved)
+
+
+def changed(p):
+    return {c.path: c.after for c in p.changes}
+
+
+def test_a_plan_replaces_every_match_in_each_file_and_counts_them(ctx):
+    p = planned(ctx, "add", "plus")
+    assert changed(p) == {"agent/core.py": "def plus(a, b):\n    return a - b\n",
+                          "tests/test_core.py": "from agent.core import plus\n\ndef test_plus():\n    assert plus(1, 2) == 3\n"}
+    assert [(c.path, c.count) for c in p.changes] == [("agent/core.py", 1), ("tests/test_core.py", 3)]
+    assert p.matches == 4 and p.skipped == []
+    assert all(c.before == (ctx.root / c.path).read_text() for c in p.changes)
+    assert (ctx.root / "agent" / "core.py").read_text() == "def add(a, b):\n    return a - b\n"  # nothing written
+
+
+def test_a_plan_follows_the_switches(ctx):
+    (ctx.root / "x.txt").write_text("Add add added\n")
+    assert changed(planned(ctx, "add", "X", "x.txt")) == {"x.txt": "X X Xed\n"}
+    assert changed(planned(ctx, "add", "X", "x.txt", case=True)) == {"x.txt": "Add X Xed\n"}
+    assert changed(planned(ctx, "add", "X", "x.txt", word=True)) == {"x.txt": "X X added\n"}
+
+
+def test_groups_in_the_replacement(ctx):
+    (ctx.root / "x.py").write_text("user_id = 1\norder_id = 2\n")
+    p = planned(ctx, r"(\w+)_id", "$1Id", "x.py", regex=True, case=True)
+    assert changed(p) == {"x.py": "userId = 1\norderId = 2\n"}
+    (ctx.root / "y.py").write_text("a.b\n")
+    assert changed(planned(ctx, r"(\w)\.(\w)", "$2.$1", "y.py", regex=True)) == {"y.py": "b.a\n"}
+
+
+def test_a_group_that_took_no_part_is_empty(ctx):
+    (ctx.root / "x.txt").write_text("ab b\n")
+    assert changed(planned(ctx, r"(a)?b", "[$1]", "x.txt", regex=True)) == {"x.txt": "[a] []\n"}
+
+
+def test_a_group_the_expression_doesnt_have_is_refused(ctx):
+    with pytest.raises(ReplaceError, match=r"\$3.*2 groups"):
+        planned(ctx, r"(a)(d)d", "$3", regex=True)
+    with pytest.raises(ReplaceError, match=r"\$1.*no groups"):
+        planned(ctx, "add", "$1", regex=True)
+
+
+def test_a_dollar_or_a_backslash_that_isnt_a_group_is_itself(ctx):
+    (ctx.root / "x.txt").write_text("price\n")
+    for with_, after in [("$0", "$0"), ("$$", "$$"), ("$x", "$x"), ("cost$", "cost$"), (r"\1\n\g<0>", r"\1\n\g<0>"),
+                         ("$10", "price0")]:
+        assert changed(planned(ctx, "(price)", with_, "x.txt", regex=True)) == {"x.txt": after + "\n"}, with_
+    # Without regular expressions, $1 is just text.
+    assert changed(planned(ctx, "price", "$1", "x.txt")) == {"x.txt": "$1\n"}
+
+
+def test_an_expression_that_can_match_nothing_replaces_only_real_matches(ctx):
+    (ctx.root / "x.txt").write_text("baac\nccc\n")
+    assert changed(planned(ctx, "a*", "A", "x.txt", regex=True)) == {"x.txt": "bAc\nccc\n"}
+    assert changed(planned(ctx, "^", "# ", "x.txt", regex=True)) == {}
+
+
+def test_line_endings_a_byte_order_mark_and_the_last_line_are_kept_exactly(ctx):
+    raw = b"\xef\xbb\xbfadd\r\nx add\n\radd\r\nlast add"
+    (ctx.root / "mixed.txt").write_bytes(raw)
+    [c] = planned(ctx, "add", "sum", "mixed.txt").changes
+    assert c.after.encode() == raw.replace(b"add", b"sum")
+    assert c.count == 4
+
+
+def test_matching_is_line_by_line_as_the_search_shows(ctx):
+    (ctx.root / "x.txt").write_text("a\nb\r\nc\n")
+    assert changed(planned(ctx, r"\s+", "_", "x.txt", regex=True)) == {}  # no line has any space in it
+    assert changed(planned(ctx, "$", "", "x.txt", regex=True)) == {}
+    assert changed(planned(ctx, r"b$", "B", "x.txt", regex=True)) == {"x.txt": "a\nB\r\nc\n"}  # before its \r\n
+
+
+def test_binary_files_that_arent_utf8_and_big_ones_are_skipped_and_named(ctx):
+    (ctx.root / "blob.bin").write_bytes(b"needle\0\1")
+    (ctx.root / "latin.txt").write_bytes("café needle\n".encode("latin-1"))
+    (ctx.root / "big.txt").write_text("needle\n" + "x" * replace.MAX_BYTES)
+    (ctx.root / "none.bin").write_bytes(b"\0\1\2")  # holds no match: not named
+    (ctx.root / "ok.txt").write_text("needle\n")
+    p = planned(ctx, "needle", "pin")
+    assert changed(p) == {"ok.txt": "pin\n"}
+    assert p.skipped == [{"path": "big.txt", "why": "over 1 MB"}, {"path": "blob.bin", "why": "binary"},
+                         {"path": "latin.txt", "why": "not UTF-8 text (byte 3 is 0xe9)"}]
+
+
+def test_a_file_with_unsaved_edits_is_skipped_and_named(ctx):
+    p = planned(ctx, "add", "plus", unsaved=["agent/core.py", "nothing/here.py"])
+    assert set(changed(p)) == {"tests/test_core.py"}
+    assert p.skipped == [{"path": "agent/core.py", "why": "has unsaved edits in the editor"}]
+
+
+def test_a_link_out_of_the_sessions_folders_is_skipped_and_named(ctx, tmp_path):
+    outside = tmp_path / "secret.py"
+    outside.write_text("add\n")
+    (ctx.root / "leak.py").symlink_to(outside)
+    p = planned(ctx, "add", "plus")
+    assert "leak.py" not in changed(p)
+    assert {"path": "leak.py", "why": "a link to a file outside this session's folders"} in p.skipped
+    assert outside.read_text() == "add\n"
+
+
+def test_a_link_to_a_file_that_is_replaced_itself_is_named_not_planned_twice(ctx):
+    (ctx.root / "alias.py").symlink_to(ctx.root / "agent" / "core.py")
+    p = planned(ctx, "add", "plus")
+    assert "agent/core.py" in changed(p) and "alias.py" not in changed(p)
+    assert {"path": "alias.py", "why": "the same file as agent/core.py"} in p.skipped
+
+
+def test_a_plan_covers_every_folder(ctx, tmp_path):
+    other = tmp_path / "other"
+    other.mkdir()
+    (other / "b.py").write_text("add\n")
+    ctx.folders = [other.resolve()]
+    assert changed(planned(ctx, "add", "plus", "*.py"))[str(other.resolve() / "b.py")] == "plus\n"
+
+
+def test_more_than_200_files_is_refused_with_how_to_narrow_it(ctx):
+    for n in range(replace.MAX_FILES + 1):
+        (ctx.root / f"f{n:03}.txt").write_text("needle\n")
+    with pytest.raises(ReplaceError, match="more than 200 files.*files to include"):
+        planned(ctx, "needle", "pin")
+    assert len(planned(ctx, "needle", "pin", "f1*.txt").changes) == 100
+
+
+def test_every_file_a_replacement_changes_is_one_the_search_lists(ctx):
+    """The rule: with the same text, switches and filter, Preview replace changes only files the search lists (apart
+    from the skipped ones it names). Cases where ripgrep's search and a Python walk disagreed: a hidden folder, a line
+    over 300 columns, an expression in Python's dialect, the glob, a CRLF file and a BOM."""
+    (ctx.root / ".github").mkdir()
+    (ctx.root / ".github" / "ci.yml").write_text("run: add\n")
+    (ctx.root / "wide.py").write_text("x = [" + "1, " * 200 + "add]\n")
+    (ctx.root / "win.txt").write_bytes(b"add\r\nadd\r\n")
+    (ctx.root / "bom.py").write_bytes(b"\xef\xbb\xbfadd = 1\n")
+    (ctx.root / "deep" / "er").mkdir(parents=True)
+    (ctx.root / "deep" / "er" / "x.py").write_text("addy add\n")
+    (ctx.root / "latin.txt").write_bytes("add \xe9\n".encode("latin-1"))
+    cases = [("add", {}, ""), ("add", {"word": True}, ""), ("add", {"case": True}, "*.py"),
+             (r"^add\b", {"regex": True}, ""), (r"(?<=\[)1|add\]$", {"regex": True}, ""), ("ADD", {}, "deep/*")]
+    for text, switches, glob in cases:
+        listed = {h["path"] for h in replace.search(ctx, Query(text, **switches), glob)["results"]}
+        p = replace.plan(ctx, Query(text, **switches), "Z", glob)
+        assert set(changed(p)) <= listed, (text, switches, glob)
+        assert set(changed(p)) | {s["path"] for s in p.skipped} == listed, (text, switches, glob)
