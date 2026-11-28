@@ -254,7 +254,21 @@ input[type="checkbox"][role="switch"]:focus-visible { outline: 2px solid var(--a
 .grep-opt:hover { color: var(--fg); background: var(--bg-3); }
 .grep-opt[aria-pressed="true"] { color: var(--fg); background: var(--accent-soft); border-color: var(--accent); }
 .grep-opt u { text-underline-offset: 2px; }
-.view-body.pad .grep-box + .field { margin-top: 6px; }
+/* The chevron opens Replace below the box; both fields share one column, so they line up. */
+.grep-form { display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: 3px; align-items: start; }
+.grep-chev { width: 16px; height: 28px; padding: 0; border: 0; border-radius: var(--r-sm); background: none; color: var(--muted); display: grid; place-items: center; }
+.grep-chev:hover { color: var(--fg); background: var(--bg-3); }
+.grep-chev svg { width: 14px; height: 14px; transform: rotate(-90deg); transition: transform .1s; }
+.grep-chev[aria-expanded="true"] svg { transform: none; }
+.grep-fields > * + * { margin-top: 6px; }
+.replace-acts { display: flex; margin-top: 6px; }
+#replaceNote:empty, #replaceSkipped:empty { display: none; }
+#replaceNote { margin-top: 6px; }
+#replaceNote .btn { margin-top: 4px; }
+#replaceSkipped { margin-top: 6px; font-size: var(--fs-ui); }
+#replaceSkipped .rs-row { margin-top: 3px; min-width: 0; }
+#replaceSkipped .rs-row .name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#replaceSkipped .rs-row .why { display: block; color: var(--muted); padding-left: 8px; overflow-wrap: anywhere; }
 #grepStatus.err { color: var(--err); }
 .grep-file { margin-top: 8px; }
 .grep-file > .row { padding-left: 4px; font-weight: 550; color: var(--fg); }

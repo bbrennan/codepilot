@@ -783,11 +783,19 @@ def apply_proposal(root: Path, proposal, added: Sequence[Path] = ()) -> tuple[st
         content = textfile.read(target)
     except textfile.NotUTF8 as exc:  # it changed to another encoding since the proposal
         raise ToolError(f"{exc}, so the change wasn't applied: it would corrupt the file") from None
+    if _whole_file(proposal) and content != proposal.old_text:
+        raise ToolError(f"{proposal.path} changed since your preview")
     count, after = textfile.find(content, proposal.old_text, proposal.new_text)
     if count != 1:
         raise ToolError(f"{proposal.path} changed since the proposal (old text found {count} times); ask for a new one")
     textfile.write(target, after)
     return content, after
+
+
+def _whole_file(proposal) -> bool:
+    """The user's replacement (replace.py) is the whole file, before and after: it applies only to the file exactly as
+    previewed. Its old text would still be "found once" in a file with a line added before or after it."""
+    return getattr(proposal, "source", "agent") == "user"
 
 
 def can_apply(root: Path, proposal, added: Sequence[Path] = ()) -> bool:
@@ -798,9 +806,12 @@ def can_apply(root: Path, proposal, added: Sequence[Path] = ()) -> bool:
     if proposal.old_text == "":
         return not target.exists()
     try:
-        return textfile.find(textfile.read(target, errors="replace"), proposal.old_text, proposal.new_text)[0] == 1
+        content = textfile.read(target, errors="replace")
     except OSError:
         return False
+    if _whole_file(proposal):
+        return content == proposal.old_text
+    return textfile.find(content, proposal.old_text, proposal.new_text)[0] == 1
 
 
 def retire_stale_proposals(store: Store, sid: str, root: Path | None) -> list[int]:

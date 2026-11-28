@@ -1468,6 +1468,8 @@ def _proposal_json(prop, root: Path | None = None) -> dict:
     """Proposal with a full-context diff: from the saved before/after text once applied, else against the file."""
     if prop.after_text is not None:
         return proposal_view(prop, unified_diff(prop.path, prop.before_text or "", prop.after_text))
+    if prop.source == "user":  # your replacement: the whole file, as previewed (it applies only to that)
+        return proposal_view(prop, unified_diff(prop.path, prop.old_text, prop.new_text))
     if root is not None and prop.status == "pending":
         target = root / prop.path
         try:

@@ -467,3 +467,18 @@ def test_codepilot_hears_only_of_a_replacement_that_was_applied(ctx):
                          ("failed", None), ("discarded", None)]:
         store.set_proposal_status(p.id, status)
         assert replace.outcome_note(store.get_proposal(p.id)) == (said and said.format(id=p.id)), status
+
+
+@pytest.mark.parametrize("edit", ["append", "prepend", "inside"])
+def test_your_change_applies_only_to_the_file_exactly_as_previewed(ctx, edit):
+    """The whole file before is still "found once" after a line is added around it: that's not unchanged."""
+    from codepilot.tools import ToolError, apply_proposal, can_apply
+
+    [p] = preview(ctx, "add", "plus", glob="agent/*")
+    path = ctx.root / "agent" / "core.py"
+    text = path.read_text()
+    path.write_text({"append": text + "# more\n", "prepend": "# more\n" + text,
+                     "inside": text.replace("a - b", "a - b  # add")}[edit])
+    assert not can_apply(ctx.root, p)
+    with pytest.raises(ToolError, match="changed"):
+        apply_proposal(ctx.root, p)

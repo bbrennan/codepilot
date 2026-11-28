@@ -58,7 +58,7 @@ store.py (SQLite in ~/.codepilot): sessions, messages, proposals, usage, notes
 | `spend.py` | What this has cost, per session, per turn and today, and the optional daily cap |
 | `plans.py` | The plan checklist's lifecycle: new, update, complete, clear and restore, the same live and on reload |
 | `folders.py` | A session's folders: the main one plus added ones (checking a folder to add, making one main, telling the model) |
-| `replace.py` | The Search view's matcher and file list: literal unless regex is on, match case, whole word (no letter, digit or `_` either side), line by line with each ending kept; a match's spans for the highlight. Not the model's `search_code`, which may use ripgrep |
+| `replace.py` | The Search view's matcher and file list, and Preview replace from the same two: literal unless regex is on, match case, whole word (no letter, digit or `_` either side), line by line with each ending kept; a match's spans for the highlight; a replacement as the user's own changes to review (`source = "user"`), one whole file each, never written there. Not the model's `search_code`, which may use ripgrep |
 | `checkpoints.py` | Turn checkpoints: the changes applied from a message onwards, and undoing them together (guarded like Undo) |
 | `static_files.py` | The `/static/` mount: every response says `Cache-Control: no-cache`, so an upgrade's scripts are always fetched together (unchanged ones answer 304) |
 | `server.py` | HTTP API, NDJSON streaming, localhost and CSRF guards, static files, terminal endpoints. Blocking filesystem and git work runs in worker threads so it can't stall streams or terminals |
@@ -124,7 +124,7 @@ which titles its buttons as it loads. A feature with its own UI gets its own cla
 mounts it in `#codeEdit` and talks to the handle it returns (text, place, read-only, paste, go to line). `palette.js` is
 ⌘P: files (the recent ones per folder first), `name:line`, `:line`, sessions, and commands after `>`; a command is
 added with `registerCommand`, and those the app already keeps in a table (the activity bar's views, the File and
-Terminal menus, the modes and model tiers, the slash commands that take no text) are listed from it. `gitview.js` is git where you work: the Changes view's list per repository, in plain letters, and the Explorer's marks (`markTree`, which `renderTree` ends with). `tabstate.js` keeps each folder's open tabs, their place and unsaved edits in `localStorage` and reopens them
+Terminal menus, the modes and model tiers, the slash commands that take no text) are listed from it. `searchview.js` is the Search view: its switches, results drawn from the server's spans, and Preview replace, whose changes are the user's own (`byCodepilot(p)` in `app.js` says whose a change is wherever the app asks whether codepilot is waiting on one). `gitview.js` is git where you work: the Changes view's list per repository, in plain letters, and the Explorer's marks (`markTree`, which `renderTree` ends with). `tabstate.js` keeps each folder's open tabs, their place and unsaved edits in `localStorage` and reopens them
 after a reload or a switch back to that folder. `a11y.js` loads last and makes everything work by keyboard
 without changing how `app.js` draws: it decorates what was drawn (tab stops and roles, by selector, once a frame), owns
 the keys of the tree, tab strips, menus, dialogs and F6, keeps focus on the same row when a list redraws, and speaks
