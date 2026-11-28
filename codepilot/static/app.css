@@ -246,6 +246,16 @@ input[type="checkbox"][role="switch"]:focus-visible { outline: 2px solid var(--a
 .empty-state .btn { margin-top: 10px; }
 
 /* search results */
+/* The box with its three switches inside its right end, as an editor's find box has them. */
+.grep-box { position: relative; }
+.grep-box .field { padding-right: 76px; }
+.grep-opts { position: absolute; top: 0; bottom: 0; right: 3px; display: flex; align-items: center; gap: 1px; }
+.grep-opt { width: 23px; height: 20px; padding: 0; border: 1px solid transparent; border-radius: var(--r-sm); background: none; color: var(--muted); font: 600 11px/1 var(--mono); display: inline-grid; place-items: center; }
+.grep-opt:hover { color: var(--fg); background: var(--bg-3); }
+.grep-opt[aria-pressed="true"] { color: var(--fg); background: var(--accent-soft); border-color: var(--accent); }
+.grep-opt u { text-underline-offset: 2px; }
+.view-body.pad .grep-box + .field { margin-top: 6px; }
+#grepStatus.err { color: var(--err); }
 .grep-file { margin-top: 8px; }
 .grep-file > .row { padding-left: 4px; font-weight: 550; color: var(--fg); }
 .grep-hit { padding: 2px 6px 2px 22px; font-family: var(--mono); font-size: var(--fs-ui); color: var(--fg-2); cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; border-radius: var(--r-sm); }

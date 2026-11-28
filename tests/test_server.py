@@ -95,12 +95,67 @@ def test_open_folder_grep_and_cancel(client_and_llm, repo):
     assert r["session"]["repo"] == str(repo.resolve())
     assert client.patch(f"/api/sessions/{sess['id']}", json={"repo": "/nope/nope"}, headers=H).status_code == 400
     hits = client.get(f"/api/sessions/{sess['id']}/grep", params={"q": "return a - b"}).json()["results"]
-    assert hits == [{"path": "agent/core.py", "line": 2, "text": "    return a - b"}]
-    assert client.get(f"/api/sessions/{sess['id']}/grep", params={"q": "add(("}).status_code == 200  # bad regex ok
+    assert hits == [{"path": "agent/core.py", "line": 2, "text": "    return a - b", "spans": [[4, 16]]}]
     assert client.post(f"/api/sessions/{sess['id']}/cancel", headers=H).json() == {"ok": True, "queued": []}
     listed = client.get("/api/sessions").json()
     assert listed[0]["busy"] is False
     assert client.get("/static/app.js").status_code == 200
+
+
+def _grep(client, sid, q, **params):
+    return client.get(f"/api/sessions/{sid}/grep", params={"q": q, **params})
+
+
+def test_grep_is_literal_and_ignores_case_unless_a_switch_says_otherwise(client_and_llm, repo):
+    """Spec search-replace 1.1, 1.3."""
+    client, _ = client_and_llm
+    sid = client.post("/api/sessions", json={"repo": str(repo)}, headers=H).json()["id"]
+    (repo / "x.txt").write_text("axb\nA.B\na.b\nfoo(1)\nadded add\n")
+    lines = lambda r: [(h["line"], [h["text"][s:e] for s, e in h["spans"]]) for h in r.json()["results"]  # noqa: E731
+                       if h["path"] == "x.txt"]
+    assert lines(_grep(client, sid, "a.b")) == [(2, ["A.B"]), (3, ["a.b"])]
+    assert lines(_grep(client, sid, "a.b", case="1")) == [(3, ["a.b"])]
+    assert lines(_grep(client, sid, "a.b", regex="1")) == [(1, ["axb"]), (2, ["A.B"]), (3, ["a.b"])]
+    assert lines(_grep(client, sid, "foo(")) == [(4, ["foo("])]
+    assert lines(_grep(client, sid, "add", word="1")) == [(5, ["add"])]
+
+
+def test_grep_answers_a_bad_expression_with_a_400_and_its_message(client_and_llm, repo):
+    """Spec search-replace 1.2."""
+    client, _ = client_and_llm
+    sid = client.post("/api/sessions", json={"repo": str(repo)}, headers=H).json()["id"]
+    r = _grep(client, sid, "add((", regex="1")
+    assert r.status_code == 400 and "missing )" in r.json()["error"]
+    assert _grep(client, sid, "add((").status_code == 200  # the same text, literally
+
+
+def test_grep_says_when_an_expression_can_only_match_empty_text(client_and_llm, repo):
+    client, _ = client_and_llm
+    sid = client.post("/api/sessions", json={"repo": str(repo)}, headers=H).json()["id"]
+    r = _grep(client, sid, "^", regex="1").json()
+    assert r["results"] == [] and r["matches_empty"] is True
+    assert _grep(client, sid, "return").json()["matches_empty"] is False
+
+
+def test_grep_doesnt_use_ripgrep_even_when_it_is_installed(client_and_llm, repo, monkeypatch):
+    """One matcher for the view and for replace: ripgrep's skipped hidden files, its regex dialect and its 300-column
+    cut-off would make the two disagree. The model's search_code still uses it."""
+    from codepilot import tools
+
+    client, _ = client_and_llm
+    sid = client.post("/api/sessions", json={"repo": str(repo)}, headers=H).json()["id"]
+    monkeypatch.setattr(tools, "_rg_search", lambda *a, **k: pytest.fail("the Search view ran ripgrep"))
+    (repo / ".github").mkdir()
+    (repo / ".github" / "ci.yml").write_text("run: make check\n")
+    assert [h["path"] for h in _grep(client, sid, "make check").json()["results"]] == [".github/ci.yml"]
+
+
+def test_grep_says_when_the_list_stops(client_and_llm, repo):
+    client, _ = client_and_llm
+    sid = client.post("/api/sessions", json={"repo": str(repo)}, headers=H).json()["id"]
+    (repo / "many.txt").write_text("needle\n" * 301)
+    r = _grep(client, sid, "needle").json()
+    assert len(r["results"]) == 300 and r["truncated"] is True
 
 
 def test_session_without_workspace(client_and_llm):

@@ -58,6 +58,7 @@ store.py (SQLite in ~/.codepilot): sessions, messages, proposals, usage, notes
 | `spend.py` | What this has cost, per session, per turn and today, and the optional daily cap |
 | `plans.py` | The plan checklist's lifecycle: new, update, complete, clear and restore, the same live and on reload |
 | `folders.py` | A session's folders: the main one plus added ones (checking a folder to add, making one main, telling the model) |
+| `replace.py` | The Search view's matcher and file list: literal unless regex is on, match case, whole word (no letter, digit or `_` either side), line by line with each ending kept; a match's spans for the highlight. Not the model's `search_code`, which may use ripgrep |
 | `checkpoints.py` | Turn checkpoints: the changes applied from a message onwards, and undoing them together (guarded like Undo) |
 | `static_files.py` | The `/static/` mount: every response says `Cache-Control: no-cache`, so an upgrade's scripts are always fetched together (unchanged ones answer 304) |
 | `server.py` | HTTP API, NDJSON streaming, localhost and CSRF guards, static files, terminal endpoints. Blocking filesystem and git work runs in worker threads so it can't stall streams or terminals |
@@ -119,7 +120,7 @@ sidebar step aside where it can't keep 400px; it loads
 before `app.js` (which restores the layout before the first paint) and uses none of its helpers. `keys.js` writes
 shortcuts one way per platform (`keyLabel("mod+p")` is ⌘P on a Mac, Ctrl+P elsewhere); it also loads before `app.js`,
 which titles its buttons as it loads. A feature with its own UI gets its own classic script
-(`palette.js`, `sessions.js`, `folders.js`, `gitview.js`, `checkpoints.js`, `verify.js`, `steps.js`, `taskcard.js`, `progress.js`, `plan.js`, `specrun.js`, `policy.js`, `deps.js`, `cost.js`, `specs-quick.js`, `diff.js`, `place.js`, `editor.js`, `filekinds.js`, `tabstate.js`, `a11y.js`), loaded after `app.js` and using its helpers, so `app.js` only wires it in. `editor.js` is Edit mode: the only script that touches CodeMirror (`window.CM`), loaded on the first Edit; `app.js`
+(`palette.js`, `sessions.js`, `folders.js`, `gitview.js`, `searchview.js`, `checkpoints.js`, `verify.js`, `steps.js`, `taskcard.js`, `progress.js`, `plan.js`, `specrun.js`, `policy.js`, `deps.js`, `cost.js`, `specs-quick.js`, `diff.js`, `place.js`, `editor.js`, `filekinds.js`, `tabstate.js`, `a11y.js`), loaded after `app.js` and using its helpers, so `app.js` only wires it in. `editor.js` is Edit mode: the only script that touches CodeMirror (`window.CM`), loaded on the first Edit; `app.js`
 mounts it in `#codeEdit` and talks to the handle it returns (text, place, read-only, paste, go to line). `palette.js` is
 ⌘P: files (the recent ones per folder first), `name:line`, `:line`, sessions, and commands after `>`; a command is
 added with `registerCommand`, and those the app already keeps in a table (the activity bar's views, the File and

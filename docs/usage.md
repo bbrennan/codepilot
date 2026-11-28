@@ -167,6 +167,23 @@ changes, and commits, staging or resets you make in the terminal, within a disk 
 waits for the next reload of the list: a file that is neither open nor already changed, edited in place by a program
 outside codepilot. ↻ in the Changes view reloads it.
 
+### Search
+
+The **Search** view (its icon in the activity bar) looks through every folder of the session, main first:
+the files git would list (`.gitignore` is honoured in a checkout), hidden folders such as `.github/` included, binary
+files left out. What you type is matched as plain text, ignoring case. Three switches at the right of the box change
+that, and are remembered: **Aa** match case, **ab** whole word, **.\*** regular expression (Python's syntax). Whole
+word means no letter, digit or `_` right before or after the match, so `(foo` as a whole word finds `(foo` in
+`x (foo)` but not in `a(foo`. **files to include** narrows it with a pattern such as `*.py` or `src/*`, about the
+path inside its own folder or the file's name.
+
+Each line with a match is listed under its file, with every match on it marked: what's marked is exactly what was
+found. A file is matched line by line, so `^` and `$` are the start and end of a line and a pattern can't span lines.
+A match is at least one character: `^` alone finds nothing, and `a*` finds runs of `a`. A very long line is shown cut
+around its first match. An expression that isn't valid says why under the box (a screen reader hears it) and nothing
+is searched. The list stops at 300 lines and says so; narrow the search to see the rest. Click a line, or press
+Enter on it, to open the file there. This is your own search: codepilot's `search_code` tool is separate.
+
 ### Tabs come back
 
 A reload, `make restart` or closing the window doesn't cost you your place. When the page loads, or you open a session

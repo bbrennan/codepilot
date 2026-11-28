@@ -119,7 +119,7 @@ def _folder_of(ctx: ToolContext, path: Path) -> Path:
     return next((r for r in ctx.folders if folders.inside(path, [r])), ctx.root)
 
 
-def _iter_files(ctx: ToolContext, base: Path) -> list[Path]:
+def iter_files(ctx: ToolContext, base: Path) -> list[Path]:
     """Files under base, honouring .gitignore when its folder (main or added) is a git checkout."""
     top = _folder_of(ctx, base)
     if (top / ".git").exists():
@@ -153,7 +153,7 @@ def _is_binary(path: Path) -> bool:
 
 def list_files(ctx: ToolContext, path: str = ".", pattern: str = "", limit: int = 400) -> str:
     base = ctx.resolve(path)
-    found = _iter_files(ctx, base)
+    found = iter_files(ctx, base)
     if pattern:  # about the path in its own folder (an added folder's are shown in full)
         found = [f for f in found if fnmatch.fnmatch(str(f.relative_to(_folder_of(ctx, f))), pattern)
                  or fnmatch.fnmatch(f.name, pattern)]
@@ -228,7 +228,7 @@ def _search_in(ctx: ToolContext, base: Path, regex: re.Pattern, pattern: str, gl
     if fast is not None:
         return fast
     hits: list[str] = []
-    for file in _iter_files(ctx, base):
+    for file in iter_files(ctx, base):
         rel, top = ctx.rel(file), _folder_of(ctx, file)
         mine = str(file.relative_to(top))  # the glob is about the path in its own folder, not the full path
         if glob and not (fnmatch.fnmatch(mine, glob) or fnmatch.fnmatch(file.name, glob)):
