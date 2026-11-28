@@ -292,6 +292,7 @@ async function openSession(sid) {
   updateBusy();
   setContext(data.context); renderUsage(data.usage); state.summary = data.summary;
   setWorkspace(data.session.repo, prevWorkspace !== (data.session.repo || ""));
+  window.searchSessionChanged?.(); // searchview.js: the box's text, searched in this session
   renderProposalList(); loadSessions(); scrollEnd(true);
   loadSteering(true);
   // As when its last turn ended: changes it left waiting carry on once reviewed, and a spec task that ended while you

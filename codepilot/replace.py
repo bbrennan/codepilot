@@ -169,13 +169,13 @@ def _rows(path: Path, quick) -> Iterator[str] | list[str] | None:
     return _bodies(text)
 
 
-def _shown(line: str, found: list[tuple[int, int]]) -> tuple[str, list[list[int]]]:
-    """A long line is cut to SHOWN_COLUMNS around its first match; the spans move with it."""
+def _shown(line: str, found: list[tuple[int, int]]) -> tuple[str, list[list[int]], bool]:
+    """A long line is cut to SHOWN_COLUMNS around its first match; the spans move with it. True: cut at its start."""
     if len(line) <= SHOWN_COLUMNS:
-        return line, [[s, e] for s, e in found]
+        return line, [[s, e] for s, e in found], False
     start = max(0, min(found[0][0] - CONTEXT_BEFORE, len(line) - SHOWN_COLUMNS))
     end = start + SHOWN_COLUMNS
-    return line[start:end], [[s - start, min(e, end) - start] for s, e in found if s < end]
+    return line[start:end], [[s - start, min(e, end) - start] for s, e in found if s < end], start > 0
 
 
 def search(ctx: ToolContext, q: Query, glob: str = "", limit: int = 300,
@@ -197,6 +197,7 @@ def search(ctx: ToolContext, q: Query, glob: str = "", limit: int = 300,
             if len(results) == limit:
                 getattr(rows, "close", lambda: None)()  # (a streamed file: close it now)
                 return {"results": results, "truncated": True}
-            text, where = _shown(line, found)
-            results.append({"path": ctx.rel(entry.path), "line": n, "text": text, "spans": where})
+            text, where, cut = _shown(line, found)
+            results.append({"path": ctx.rel(entry.path), "line": n, "text": text, "spans": where,
+                            **({"cut": True} if cut else {})})
     return {"results": results, "truncated": False}

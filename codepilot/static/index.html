@@ -74,7 +74,14 @@
     <section class="view" data-view="search">
       <div class="view-head"><span>Search</span></div>
       <div class="view-body pad">
-        <input class="field" id="grepInput" placeholder="Search text or regex" spellcheck="false">
+        <div class="grep-box">
+          <input class="field" id="grepInput" placeholder="Search" spellcheck="false" aria-describedby="grepStatus">
+          <div class="grep-opts" role="group" aria-label="Search options">
+            <button class="grep-opt" id="grepCase" aria-pressed="false" aria-label="Match case" title="Match case">Aa</button>
+            <button class="grep-opt" id="grepWord" aria-pressed="false" aria-label="Whole word" title="Whole word"><u>ab</u></button>
+            <button class="grep-opt" id="grepRegex" aria-pressed="false" aria-label="Regular expression" title="Regular expression">.*</button>
+          </div>
+        </div>
         <input class="field" id="grepGlob" placeholder="files to include, e.g. *.py" spellcheck="false">
         <div class="hint" id="grepStatus"></div>
         <div id="grepResults"></div>

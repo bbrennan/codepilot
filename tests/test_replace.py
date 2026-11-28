@@ -131,7 +131,7 @@ def test_search_finds_a_match_on_a_very_long_line_and_shows_it(ctx):
     (ctx.root / "data.py").write_text(long + "\n")
     [hit] = hits(ctx, "needle")["results"]
     s, e = hit["spans"][0]
-    assert hit["text"][s:e] == "needle" and len(hit["text"]) <= replace.SHOWN_COLUMNS
+    assert hit["text"][s:e] == "needle" and len(hit["text"]) <= replace.SHOWN_COLUMNS and hit["cut"] is True
 
 
 def test_search_honours_gitignore_and_skips_binary_files(ctx):
