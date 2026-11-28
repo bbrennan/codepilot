@@ -552,8 +552,8 @@ def propose_edit(ctx: ToolContext, path: str, old_text: str, new_text: str, reas
             raise ToolError(f"{path!r} does not exist; to create it pass old_text as an empty string")
         content, after = "", new_text
     rel = ctx.rel(target)
-    for older in ctx.store.list_proposals(ctx.session_id):  # a new version of the same change replaces it
-        if older.status == "pending" and older.path == rel and older.old_text == old_text:
+    for older in ctx.store.list_proposals(ctx.session_id):  # a new version of the same change replaces it (not yours)
+        if older.status == "pending" and older.path == rel and older.old_text == old_text and older.source != "user":
             ctx.store.set_proposal_status(older.id, "superseded")
             ctx.events.append({"type": "proposal", "proposal": proposal_view(ctx.store.get_proposal(older.id), "")})
     proposal = ctx.store.add_proposal(ctx.session_id, rel, old_text, new_text, reason)
@@ -569,7 +569,9 @@ def propose_edit(ctx: ToolContext, path: str, old_text: str, new_text: str, reas
         before, written = apply_proposal(ctx.root, proposal, ctx.folders)
         found = checks.quick_check(ctx.root, rel)
         ctx.store.record_applied(proposal.id, before, written, found)
-        ctx.store.take_unreported_outcomes(ctx.session_id)  # the model hears it here, not next turn
+        ctx.store.mark_reported(proposal.id)  # the model hears it here, not next turn (only this one: not yours)
+        for pid in retire_stale_proposals(ctx.store, ctx.session_id, ctx.root):  # e.g. your replacement of this file
+            ctx.events.append({"type": "proposal", "proposal": proposal_view(ctx.store.get_proposal(pid), "")})
         proposal = ctx.store.get_proposal(proposal.id)
         ctx.events.append({"type": "proposal", "proposal": proposal_view(proposal, diff)})
         note = f"\nAutomatic checks on the file found:\n{found}" if found else ""
@@ -646,7 +648,8 @@ def update_task(ctx: ToolContext, task: str, status: str, tests: list | None = N
         return already
     done = None
     if status == "done":  # only when its tests pass (task_tests.py)
-        pending = [p.id for p in ctx.store.list_proposals(ctx.session_id) if p.status == "pending"]
+        pending = [p.id for p in ctx.store.list_proposals(ctx.session_id)  # codepilot's (yours wait for you)
+                   if p.status == "pending" and p.source != "user"]
         try:
             done = task_tests.check(pending, tests, untested, detect_test_cmd(ctx.root, ctx.cfg),
                                     lambda argv: _run_command(ctx, argv, 900, "test"), ctx.root)
@@ -761,7 +764,7 @@ def unified_diff(rel: str, before: str, after: str) -> str:
 
 def proposal_view(proposal, diff: str) -> dict:
     return {"id": proposal.id, "path": proposal.path, "reason": proposal.reason, "status": proposal.status,
-            "diff": diff, "advice": proposal.advice or []}
+            "diff": diff, "advice": proposal.advice or [], "source": proposal.source}
 
 
 def apply_proposal(root: Path, proposal, added: Sequence[Path] = ()) -> tuple[str | None, str]:

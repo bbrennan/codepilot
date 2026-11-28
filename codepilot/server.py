@@ -47,6 +47,7 @@ from .tools import (
     _run_command,
     _trace_files,
     apply_proposal,
+    can_apply,
     detect_test_cmd,
     proposal_view,
     revert_proposal,
@@ -636,6 +637,31 @@ def create_app(cfg: Config, store: Store | None = None, agent: Agent | None = No
             return err(str(exc))
         return JSONResponse({**found, "matches_empty": replace.matches_empty(pattern)})
 
+    async def replace_preview(request: Request) -> Response:
+        """Preview replace (replace.py): your replacement as changes to review, one per file. Never written here, even
+        with auto-apply: you apply them as any change. Allowed while a turn runs: it only adds changes that wait."""
+        ctx = ctx_for(request.path_params["sid"])
+        data = await json_body(request)
+        text, with_, glob, unsaved = data.get("q"), data.get("with"), data.get("glob", ""), data.get("unsaved", [])
+        switches = {k: data.get(k, False) for k in ("regex", "case", "word")}
+        if not all(isinstance(v, str) for v in (text, with_, glob)):
+            return err("q, with and glob must be text.")
+        if not all(isinstance(v, bool) for v in switches.values()):
+            return err("regex, case and word must be true or false.")
+        if not isinstance(unsaved, list) or not all(isinstance(u, str) for u in unsaved):
+            return err("unsaved must be a list of paths.")
+        q = replace.Query(text, **switches)
+        try:
+            planned = await run_in_threadpool(replace.plan, ctx, q, with_, glob.strip(), unsaved)
+        except replace.ReplaceError as exc:
+            return err(str(exc))
+        # A preview with nothing to change leaves what an earlier one left waiting as it is.
+        waiting = [p.id for p in store.list_proposals(ctx.session_id) if p.status == "pending" and p.source == "user"]
+        made = replace.propose(ctx, planned, replace.label(q, with_)) if planned.changes else []
+        return JSONResponse({"proposals": [_proposal_json(p, ctx.root) for p in made],
+                             "superseded": [_proposal_json(store.get_proposal(i), ctx.root) for i in waiting if made],
+                             "skipped": planned.skipped, "files": len(made), "matches": planned.matches})
+
     async def approve(request: Request) -> Response:
         sid = request.path_params["sid"]
         data = await json_body(request)
@@ -673,6 +699,10 @@ def create_app(cfg: Config, store: Store | None = None, agent: Agent | None = No
             try:
                 before, after = await run_in_threadpool(apply_proposal, root, prop, folders.added(sess))
             except (ToolError, OSError) as exc:
+                if prop.source == "user" and not can_apply(root, prop, folders.added(sess)):  # (the whole file)
+                    store.set_proposal_status(pid, "outdated")
+                    return err(f"{prop.path} changed since your preview, so this replacement can't be applied: "
+                               "preview it again.", 409)
                 store.set_proposal_status(pid, "failed")
                 return err(str(exc), 409)
             found = await run_in_threadpool(checks.quick_check, root, prop.path)
@@ -1319,6 +1349,7 @@ def create_app(cfg: Config, store: Store | None = None, agent: Agent | None = No
         Route("/api/sessions/{sid}/compact", compact, methods=["POST"]),
         Route("/api/sessions/{sid}/handoff", handoff, methods=["POST"]),
         Route("/api/sessions/{sid}/grep", needs_workspace(grep)),
+        Route("/api/sessions/{sid}/replace", needs_workspace(replace_preview), methods=["POST"]),
         Route("/api/sessions/{sid}/usage", usage),
         Route("/api/sessions/{sid}/turn-costs", turn_costs),
         Route("/api/budget/override", budget_override, methods=["POST"]),
@@ -1429,8 +1460,8 @@ def _review_batch(store: Store, sid: str) -> list[int]:
     between doesn't forget them, and reviewing the rest still carries on)."""
     last = store.last_message(sid)
     ended = store.message_created(last[0]) if last else None
-    return [p.id for p in store.list_proposals(sid) if p.status == "pending"
-            or (ended is not None and p.status == "applied" and (p.applied_at or 0) >= ended)]
+    return [p.id for p in store.list_proposals(sid) if p.source != "user" and (p.status == "pending"
+            or (ended is not None and p.status == "applied" and (p.applied_at or 0) >= ended))]  # (yours aren't its)
 
 
 def _proposal_json(prop, root: Path | None = None) -> dict:

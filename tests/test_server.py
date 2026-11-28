@@ -1089,3 +1089,114 @@ def test_opening_a_binary_file_says_so_and_sends_no_text(cfg, store, repo):
     assert latin1["encoding"] == "not-utf8" and latin1["content"].startswith("caf") and "binary" not in latin1
     text = get("agent/core.py")
     assert "binary" not in text and "encoding" not in text and text["content"].startswith("def add")
+
+
+# -- spec search-replace: Preview replace ----------------------------------------------------------------------------
+
+
+def _replace(client, sid, q, with_, **kw):
+    return client.post(f"/api/sessions/{sid}/replace", json={"q": q, "with": with_, **kw}, headers=H)
+
+
+@pytest.fixture
+def replacing(cfg, store, repo):
+    client = TestClient(create_app(cfg, store, Agent(cfg, store, llm=FakeLLM([]))))
+    sid = client.post("/api/sessions", json={"repo": str(repo)}, headers=H).json()["id"]
+    return client, sid
+
+
+def test_preview_replace_makes_your_changes_to_review_and_writes_nothing(replacing, repo, store):
+    client, sid = replacing
+    original = (repo / "tests" / "test_core.py").read_text()
+    d = _replace(client, sid, "add", "plus").json()
+    assert [(p["path"], p["source"], p["status"], p["reason"]) for p in d["proposals"]] == [
+        ("agent/core.py", "user", "pending", 'Replace "add" with "plus"'),
+        ("tests/test_core.py", "user", "pending", 'Replace "add" with "plus"')]
+    assert "-from agent.core import add\n+from agent.core import plus" in d["proposals"][1]["diff"]
+    assert (d["files"], d["matches"], d["skipped"], d["superseded"]) == (2, 4, [], [])
+    assert (repo / "tests" / "test_core.py").read_text() == original
+    # It isn't something codepilot left for review: a reload's review batch leaves it out.
+    assert client.get(f"/api/sessions/{sid}").json()["review_batch"] == []
+    again = _replace(client, sid, "add", "sum").json()
+    assert sorted(p["id"] for p in again["superseded"]) == [p["id"] for p in d["proposals"]]
+    assert {p["status"] for p in again["superseded"]} == {"superseded"}
+
+
+def test_preview_replace_uses_the_switches_filter_and_unsaved_files(replacing, repo):
+    client, sid = replacing
+    d = _replace(client, sid, "ADD", "plus", case=True).json()
+    assert d["proposals"] == [] and d["files"] == 0
+    d = _replace(client, sid, "add", "plus", glob="*.py", unsaved=["agent/core.py"]).json()
+    assert [p["path"] for p in d["proposals"]] == ["tests/test_core.py"]
+    assert d["skipped"] == [{"path": "agent/core.py", "why": "has unsaved edits in the editor"}]
+    d = _replace(client, sid, r"def (\w+)", "def new_$1", regex=True, word=True).json()
+    assert "+def new_add(a, b):" in d["proposals"][0]["diff"]
+
+
+@pytest.mark.parametrize("auto", ["session", "everywhere"])
+def test_preview_replace_never_writes_even_with_auto_apply(cfg, store, repo, auto):
+    if auto == "everywhere":
+        cfg = replace(cfg, auto_apply_edits=True)
+    client = TestClient(create_app(cfg, store, Agent(cfg, store, llm=FakeLLM([]))))
+    sid = client.post("/api/sessions", json={"repo": str(repo)}, headers=H).json()["id"]
+    if auto == "session":
+        assert client.patch(f"/api/sessions/{sid}", json={"auto_apply": True}, headers=H).json()["auto_apply"]
+    d = _replace(client, sid, "add", "plus").json()
+    assert {p["status"] for p in d["proposals"]} == {"pending"}
+    assert "add" in (repo / "agent" / "core.py").read_text()
+
+
+def test_preview_replace_refuses_what_it_cant_do_with_a_400_and_why(replacing, repo):
+    client, sid = replacing
+    for kw, says in [(dict(q="add((", with_="x", regex=True), "Not a valid regular expression"),
+                     (dict(q="(a)dd", with_="$3", regex=True), "There's no $3"),
+                     (dict(q="", with_="x"), "Type something"),
+                     (dict(q="add", with_=5), "with"),
+                     (dict(q="add", with_="x", unsaved="agent/core.py"), "unsaved"),
+                     (dict(q="add", with_="x", glob=["*"]), "glob"),
+                     (dict(q="add", with_="x", regex="yes"), "regex")]:
+        q, w = kw.pop("q"), kw.pop("with_")
+        r = _replace(client, sid, q, w, **kw)
+        assert r.status_code == 400 and says in r.json()["error"], (kw, r.text)
+    for n in range(201):
+        (repo / f"f{n:03}.txt").write_text("needle\n")
+    r = _replace(client, sid, "needle", "pin")
+    assert r.status_code == 400 and "more than 200 files" in r.json()["error"]
+    assert not client.get(f"/api/sessions/{sid}").json()["proposals"]  # nothing made
+
+
+def test_preview_replace_has_the_checks_of_the_other_endpoints_that_write(replacing, repo):
+    client, sid = replacing
+    url = f"/api/sessions/{sid}/replace"
+    assert client.post(url, json={"q": "add", "with": "x"}).status_code == 403  # no X-Codepilot header
+    assert client.post(url, content=b"{not json", headers={**H, "content-type": "application/json"}).status_code == 400
+    assert client.post(url, json=["add"], headers=H).status_code == 400
+    assert client.post("/api/sessions/nope/replace", json={"q": "add", "with": "x"}, headers=H).status_code == 404
+    empty = client.post("/api/sessions", json={}, headers=H).json()["id"]
+    assert client.post(f"/api/sessions/{empty}/replace", json={"q": "a", "with": "x"}, headers=H).status_code == 409
+    assert client.post(url, json={"q": "add", "with": "x"}, headers={**H, "Host": "evil.example"}).status_code == 400
+
+
+def test_your_replacement_applies_and_undoes_in_an_added_folder(replacing, repo, tmp_path):
+    client, sid = replacing
+    other = tmp_path / "other"
+    other.mkdir()
+    (other / "b.py").write_text("add = 1\n")
+    assert client.patch(f"/api/sessions/{sid}", json={"folders": [str(other)]}, headers=H).status_code == 200
+    [p] = _replace(client, sid, "add", "plus", glob="b.py").json()["proposals"]
+    assert p["path"] == str(other.resolve() / "b.py")
+    assert client.post(f"/api/proposals/{p['id']}/apply", headers=H).json()["status"] == "applied"
+    assert (other / "b.py").read_text() == "plus = 1\n"
+    assert client.post(f"/api/proposals/{p['id']}/revert", headers=H).json()["status"] == "reverted"
+    assert (other / "b.py").read_text() == "add = 1\n"
+
+
+def test_your_replacement_out_of_date_says_preview_it_again(replacing, repo):
+    client, sid = replacing
+    [p] = _replace(client, sid, "add", "plus", glob="agent/*").json()["proposals"]
+    (repo / "agent" / "core.py").write_text("def add(a, b):\n    return a + b\n")  # changed since the preview
+    r = client.post(f"/api/proposals/{p['id']}/apply", headers=H)
+    assert r.status_code == 409 and r.json()["error"] == \
+        "agent/core.py changed since your preview, so this replacement can't be applied: preview it again."
+    [now] = [q for q in client.get(f"/api/sessions/{sid}").json()["proposals"] if q["id"] == p["id"]]
+    assert now["status"] == "outdated"

@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import folders
+from .store import Proposal, Store
 from .tools import ToolContext, iter_files
 
 SHOWN_COLUMNS = 300  # a result's text is cut to this many characters around its first match
@@ -292,7 +293,8 @@ def plan(ctx: ToolContext, q: Query, replacement: str, glob: str = "", unsaved: 
             text = data.decode("utf-8")
         except UnicodeDecodeError as exc:
             if holds_match(data):
-                out.skipped.append({"path": shown, "why": f"not UTF-8 text (byte {exc.start} is 0x{data[exc.start]:02x})"})
+                why = f"not UTF-8 text (byte {exc.start} is 0x{data[exc.start]:02x})"
+                out.skipped.append({"path": shown, "why": why})
             continue
         if quick is not None and not quick(text):
             continue
@@ -314,3 +316,36 @@ def plan(ctx: ToolContext, q: Query, replacement: str, glob: str = "", unsaved: 
                                "(e.g. src/*.py) or a longer search text, then preview again.")
         out.changes.append(Change(shown, text, after, count))
     return out
+
+
+def label(q: Query, replacement: str) -> str:
+    """What the change says it is, in the Review tab and the Changes view: the replacement, and the switches on."""
+    on = [name for name, flag in (("regular expression", q.regex), ("match case", q.case), ("whole word", q.word))
+          if flag]
+    return f'Replace "{q.text}" with "{replacement}"' + (f" ({', '.join(on)})" if on else "")
+
+
+def superseded_by_preview(store: Store, sid: str) -> list[int]:
+    """A new preview replaces every change an earlier one left waiting (not codepilot's): it is what you want now."""
+    old = [p.id for p in store.list_proposals(sid) if p.status == "pending" and p.source == "user"]
+    for pid in old:
+        store.set_proposal_status(pid, "superseded")
+    return old
+
+
+def propose(ctx: ToolContext, planned: Plan, reason: str) -> list[Proposal]:
+    """The plan as changes waiting for review, one per file, made by the user. Each is the whole file, before and
+    after: unique by construction, so applying it checks the file is still exactly as previewed. Never applied here,
+    whatever auto-apply says: replace is reviewed like any change."""
+    superseded_by_preview(ctx.store, ctx.session_id)
+    return [ctx.store.add_proposal(ctx.session_id, c.path, c.before, c.after, reason, source="user")
+            for c in planned.changes]
+
+
+def outcome_note(p: Proposal) -> str | None:
+    """What codepilot is told, in the next turn context, of a change the user made: that they applied it, in their
+    words, never as if codepilot had proposed it. Rejected, superseded, outdated or undone ones are nothing it did or
+    needs: it reads a file before changing it, and a change made against an old version fails cleanly."""
+    if p.status != "applied":
+        return None
+    return f"The user replaced text in {p.path} themselves (change #{p.id}: {p.reason})."

@@ -217,7 +217,8 @@ def changed(p):
 def test_a_plan_replaces_every_match_in_each_file_and_counts_them(ctx):
     p = planned(ctx, "add", "plus")
     assert changed(p) == {"agent/core.py": "def plus(a, b):\n    return a - b\n",
-                          "tests/test_core.py": "from agent.core import plus\n\ndef test_plus():\n    assert plus(1, 2) == 3\n"}
+                          "tests/test_core.py": "from agent.core import plus\n\ndef test_plus():\n"
+                                                "    assert plus(1, 2) == 3\n"}
     assert [(c.path, c.count) for c in p.changes] == [("agent/core.py", 1), ("tests/test_core.py", 3)]
     assert p.matches == 4 and p.skipped == []
     assert all(c.before == (ctx.root / c.path).read_text() for c in p.changes)
@@ -351,3 +352,118 @@ def test_every_file_a_replacement_changes_is_one_the_search_lists(ctx):
         p = replace.plan(ctx, Query(text, **switches), "Z", glob)
         assert set(changed(p)) <= listed, (text, switches, glob)
         assert set(changed(p)) | {s["path"] for s in p.skipped} == listed, (text, switches, glob)
+
+
+# -- task 2.2: changes that know who made them -----------------------------------------------------------------------
+
+
+def preview(ctx, text, with_, **kw):
+    return replace.propose(ctx, replace.plan(ctx, Query(text), with_, **kw), replace.label(Query(text), with_))
+
+
+def test_an_old_database_gets_the_source_column_and_its_changes_are_codepilots(tmp_path):
+    import sqlite3
+
+    from codepilot.store import Store
+
+    home = tmp_path / "old"
+    home.mkdir()
+    db = sqlite3.connect(home / "codepilot.db")  # the proposals table as it was before this column
+    db.executescript("""
+        CREATE TABLE sessions (id TEXT PRIMARY KEY, repo TEXT NOT NULL, title TEXT NOT NULL DEFAULT '',
+            tier TEXT NOT NULL DEFAULT 'main', auto_approve INTEGER NOT NULL DEFAULT 0,
+            summary TEXT NOT NULL DEFAULT '',
+            pending TEXT, created REAL NOT NULL, updated REAL NOT NULL);
+        CREATE TABLE proposals (id INTEGER PRIMARY KEY AUTOINCREMENT,
+            session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE, path TEXT NOT NULL,
+            old_text TEXT NOT NULL, new_text TEXT NOT NULL, reason TEXT NOT NULL DEFAULT '',
+            status TEXT NOT NULL DEFAULT 'pending', reported INTEGER NOT NULL DEFAULT 0, created REAL NOT NULL,
+            before_text TEXT, after_text TEXT, check_text TEXT, applied_at REAL, advice TEXT);
+        INSERT INTO sessions (id, repo, created, updated) VALUES ('s1', '/x', 1, 1);
+        INSERT INTO proposals (session_id, path, old_text, new_text, created) VALUES ('s1', 'a.py', 'a', 'b', 1);
+    """)
+    db.commit()
+    db.close()
+    store = Store(home)
+    [old] = store.list_proposals("s1")
+    assert old.source == "agent"
+    mine = store.add_proposal("s1", "b.py", "x", "y", "Replace", source="user")
+    assert store.get_proposal(mine.id).source == "user"
+    store._db.close()
+    assert Store(home).get_proposal(old.id).source == "agent"  # opening it again changes nothing
+
+
+def test_propose_makes_one_waiting_change_per_file_as_the_users_and_writes_nothing(ctx):
+    made = preview(ctx, "add", "plus")
+    assert [(p.path, p.source, p.status, p.reason) for p in made] == [
+        ("agent/core.py", "user", "pending", 'Replace "add" with "plus"'),
+        ("tests/test_core.py", "user", "pending", 'Replace "add" with "plus"')]
+    assert (ctx.root / "agent" / "core.py").read_text() == "def add(a, b):\n    return a - b\n"
+
+
+def test_the_label_says_the_switches():
+    assert replace.label(Query("a.b", regex=True, case=True, word=True), "x") == \
+        'Replace "a.b" with "x" (regular expression, match case, whole word)'
+
+
+@pytest.mark.parametrize("auto", ["session", "everywhere"])
+def test_a_preview_never_writes_even_with_auto_apply(ctx, cfg, auto):
+    from dataclasses import replace as dc_replace
+
+    if auto == "session":
+        ctx.auto_apply = True
+    else:
+        ctx.cfg = dc_replace(cfg, auto_apply_edits=True)
+    made = preview(ctx, "add", "plus")
+    assert {p.status for p in made} == {"pending"}
+    assert "add" in (ctx.root / "agent" / "core.py").read_text()
+
+
+def test_a_second_preview_supersedes_everything_the_first_left_waiting(ctx):
+    (ctx.root / "x.txt").write_text("sub\n")
+    first = preview(ctx, "add", "plus")
+    agents = ctx.store.add_proposal(ctx.session_id, "agent/core.py", "a - b", "a + b", "fix")  # codepilot's: stays
+    second = preview(ctx, "sub", "minus")
+    statuses = {p.id: p.status for p in ctx.store.list_proposals(ctx.session_id)}
+    assert [statuses[p.id] for p in first] == ["superseded", "superseded"]
+    assert [statuses[p.id] for p in second] == ["pending"] and statuses[agents.id] == "pending"
+
+
+def test_a_planned_change_applies_and_undoes_to_the_exact_bytes(ctx):
+    from codepilot.tools import apply_proposal, revert_proposal
+
+    raw = b"\xef\xbb\xbfadd\r\nx\nadd"
+    (ctx.root / "w.txt").write_bytes(raw)
+    [p] = preview(ctx, "add", "sum", glob="w.txt")
+    before, after = apply_proposal(ctx.root, p)
+    assert (ctx.root / "w.txt").read_bytes() == b"\xef\xbb\xbfsum\r\nx\nsum"
+    ctx.store.record_applied(p.id, before, after)
+    revert_proposal(ctx.root, ctx.store.get_proposal(p.id))
+    assert (ctx.root / "w.txt").read_bytes() == raw
+
+
+def test_a_replacement_in_an_added_folder_lands_there_and_undo_restores_it(ctx, tmp_path):
+    from codepilot.tools import apply_proposal, revert_proposal
+
+    other = (tmp_path / "other").resolve()
+    other.mkdir()
+    (other / "b.py").write_text("add = 1\n")
+    ctx.folders = [other]
+    [p] = preview(ctx, "add", "plus", glob="b.py")
+    assert p.path == str(other / "b.py")
+    before, after = apply_proposal(ctx.root, p, ctx.folders)
+    assert (other / "b.py").read_text() == "plus = 1\n" and not (ctx.root / "b.py").exists()
+    ctx.store.record_applied(p.id, before, after)
+    revert_proposal(ctx.root, ctx.store.get_proposal(p.id), ctx.folders)
+    assert (other / "b.py").read_text() == "add = 1\n"
+
+
+def test_codepilot_hears_only_of_a_replacement_that_was_applied(ctx):
+    [p] = preview(ctx, "add", "plus", glob="agent/*")
+    store = ctx.store
+    for status, said in [("applied", "The user replaced text in agent/core.py themselves (change #{id}: "
+                                     'Replace "add" with "plus").'),
+                         ("rejected", None), ("outdated", None), ("superseded", None), ("reverted", None),
+                         ("failed", None), ("discarded", None)]:
+        store.set_proposal_status(p.id, status)
+        assert replace.outcome_note(store.get_proposal(p.id)) == (said and said.format(id=p.id)), status
