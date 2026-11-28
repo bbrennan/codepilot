@@ -37,15 +37,33 @@ drops lines over 300 columns, so the results and a replacement walking the files
   folder. On codepilot's own folder every search is under 0.4 s. Reading files on threads was slower (the GIL).
   ripgrep isn't brought back.
 
-- `plan(ctx, text, replacement, *, regex, case, word, glob) -> Plan`: walks the files the search walks
-  (`tools._iter_files`, every folder of the session, the same glob rule), skips with a reason what `tools._is_binary`
-  flags, what `textfile.read` refuses (`NotUTF8`) and files over 1 MB, and for each file with matches returns
-  `(path, before, after, count)`. `replacement` is literal unless `regex`, where `$n` becomes `\g<n>` and every other
-  backslash is escaped. More than 200 files with matches raises `ReplaceError` (2.3).
-- `propose(ctx, plan, label) -> list[Proposal]`: for each file, supersedes that file's pending user-made changes (2.4)
-  and adds a proposal with `old_text = before`, `new_text = after` (the whole file: unique by construction, so
-  `apply_proposal`'s "found exactly once" check holds, and it fails cleanly if the file changed since), `reason =
-  label` (`Replace "foo" with "bar"`), `source = "user"`.
+_Corrected while building task 2._
+
+- `plan(ctx, q, replacement, glob, unsaved) -> Plan`: the files `scan` lists (the search's own), each matched line by
+  line as the search matches it (`replaced()`: every line ending, a byte order mark and the last line kept exactly; a
+  match of no characters left alone). One `Change(path, before, after, count)` per file with matches; `Plan.matches`
+  counts them. A file with a match that can't be changed is **skipped and named** (`{path, why}`), and only then (a
+  binary file with no match isn't listed): a link out of the session's folders (never read, at preview time, not as a
+  failure at Apply), over 1 MB, binary, not UTF-8 (with the byte), **open with unsaved edits** (the page sends their
+  paths: the search and the change read the disk, not the editor), or a link to a file that is changed under its own
+  name (one file, one change). More than 200 files raises `ReplaceError` with how to narrow it.
+- **The rule, tested:** with the same text, switches and filter, every file a plan changes is a file `search` lists,
+  and the changed files plus the named ones are exactly what it lists (cases where ripgrep and a Python walk
+  disagreed: a hidden folder, a long line, a lookbehind, the glob, CRLF, a BOM, a Latin-1 file).
+- **The replacement** (`template`): literal unless `regex`. With it, `$1`…`$9` are groups, one digit (`$10` is group 1
+  then "0"); a group that took no part is empty; naming a group the expression doesn't have is a `ReplaceError` (a 400
+  with the message, never a 500). Every other `$` (`$0`, `$$`, `$x`, a last `$`) and every backslash is itself: the
+  replacement is expanded by hand, never handed to `re` as a template, so `\n` or `\g<0>` can't mean anything.
+- `propose(ctx, plan, label) -> list[Proposal]`: first supersedes **every** change an earlier preview left waiting (2.4:
+  a second preview is what you want now, whether or not it touches the same files; codepilot's stay), then adds one
+  proposal per file with `old_text = before`, `new_text = after`, `reason = label` (`Replace "foo" with "bar"`, plus
+  the switches that are on), `source = "user"`. Never applied there, whatever auto-apply says. A preview that changes
+  nothing (no match, or every file skipped) leaves what's waiting as it is.
+- **Exactly the file as previewed.** The first version relied on `apply_proposal`'s "found exactly once" check to fail
+  if the file changed. It doesn't: after a line is added before or after it, the whole old file is still found once,
+  and Apply would have quietly changed a file you hadn't previewed. `apply_proposal` and `can_apply` now require a
+  user-made change's file to equal its `old_text` (`tools._whole_file`), and its diff is always the stored before and
+  after.
 
 `tools._iter_files` gets a public name (`iter_files`, in task 1, where `scan` first uses it); nothing else in `tools.py`
 changes for the search. (`_is_binary` stays private: `scan` uses git's 8,000-byte rule, as `textfile.kind` does.)
@@ -53,11 +71,30 @@ changes for the search. (`_is_binary` stays private: `scan` uses git's 8,000-byt
 ## Store and agent (wiring)
 
 - `store.py`: additive migration `proposals.source TEXT NOT NULL DEFAULT 'agent'`; `add_proposal(…, source="agent")`;
-  `Proposal.source`; `_proposal_json` includes it.
-- `agent.py`, the turn context (line 447): for an outcome with `source == "user"`, applied reads `The user replaced
-  text in {path} themselves (change #{id}: {reason}).`; any other status of a user-made change is not reported (3.1).
-  This is the user message's `<turn_context>`, so the frozen system prompt is untouched.
-- Checkpoints need nothing: `checkpoints.since` lists changes applied after a message whatever their source (3.3).
+  `Proposal.source`; `proposal_view` (and so `_proposal_json` and every `proposal` event) includes it.
+- `agent.py`, the turn context: for an outcome with `source == "user"`, `replace.outcome_note`: applied reads `The user
+  replaced text in {path} themselves (change #{id}: {reason}).`; rejected, outdated, superseded, failed, discarded and
+  undone ones are silent (3.1: codepilot reads a file before changing it, and a change made against an old version
+  fails cleanly). This is the user message's `<turn_context>`, so the frozen system prompt is untouched (tested: byte
+  for byte across a replacement).
+- **Who made a change matters wherever the app asks "are changes waiting?"** Checked one by one; "waiting" means
+  codepilot's (`p.source != "user"`) in each of these:
+  - `store.discard_pending_since` (Edit or Retry discards waiting changes by time): yours stay waiting (3.3). Applied
+    ones are still offered for undo: `checkpoints.since` lists applied changes whatever their source.
+  - `server._review_batch`, and in the page `maybeResumeAfterReview` and the two places that set `state.reviewBatch`:
+    your replacement neither holds up nor starts "Continuing after your review".
+  - `specrun.js`: a waiting preview doesn't make a spec task "waiting for your review".
+  - `tools.update_task`: a waiting preview doesn't stop codepilot marking a task done (it isn't codepilot's untested
+    work).
+  - `verification.pending_of` (and `verify.js`'s `pendingIds`, which must agree): a receipt tells codepilot how "your
+    pending changes" did, so yours are neither tested nor in its fingerprint, and a preview doesn't make it stale.
+  - Chat and Progress: `openSession`'s "still waiting" loop and the `proposal` event never draw yours as a row, so
+    nothing is filed under a Progress step either (3.2). The review bar, the Review tab and the Changes view list them.
+- **Auto-apply told the model everything.** `propose_edit`'s auto-apply called `take_unreported_outcomes` and threw the
+  answer away, so a change you applied mid-turn (or any other outcome) was never told. Now it marks only its own change
+  as heard (`store.mark_reported`). It also retires changes the write put out of date (`retire_stale_proposals`, as
+  Apply, saves and uploads already did) and sends each as a `proposal` event, so a replacement of that file says it's
+  out of date at once. A new version of codepilot's change never supersedes yours.
 
 ## Server (`server.py`, wiring)
 
@@ -65,8 +102,13 @@ changes for the search. (`_is_binary` stays private: `scan` uses git's 8,000-byt
   `replace.search` (each hit's `spans`, from the matcher, so the page highlights what matched: 1.3), `truncated`, and
   `matches_empty`; 400 with the message for a bad expression. `search_code`, the model's tool, is unchanged: it stays a
   regular-expression search and may use ripgrep.
-- `POST /api/sessions/{sid}/replace` `{q, with, regex, case, word, glob}` → `{proposals: […], skipped: [{path, why}]}`;
-  `ReplaceError` is a 400. Runs in a worker thread. Allowed while a turn runs: it only adds pending changes.
+- `POST /api/sessions/{sid}/replace` `{q, with, regex, case, word, glob, unsaved}` → `{proposals, superseded, skipped,
+  files, matches}` (the counts the toast shows come from here). The request checks of the other endpoints that write:
+  the `X-Codepilot` header (403), the trusted host, a JSON object body (400), each field's type (400), the session
+  (404) and its folder (409); in the fuzz sweep and the bad-JSON list. `ReplaceError` is a 400. Runs in a worker
+  thread. Allowed while a turn runs: it only adds pending changes.
+- Apply of a user-made change whose file has changed: `outdated` (not `failed`) and "{path} changed since your
+  preview, so this replacement can't be applied: preview it again."
 
 ## Front end: `static/searchview.js` (new, loaded after `app.js`)
 
@@ -84,38 +126,55 @@ The Search view's code moves here from `app.js` (`runGrep` and its listeners), u
   starts a little before it after "…", so a 180px sidebar doesn't hide what matched. The status line says when the list
   stops at 300.
 
-- `index.html`: inside the search box's row, three `.chip-btn` toggles (`Aa`, `ab` underlined, `.*`) with `title`s and
-  `aria-pressed`; a second field "Replace with" and a **Preview replace** button, shown when a chevron beside the
-  search box is opened (state remembered in `localStorage["cp-search"]` with the three switches).
+- `index.html`: inside the search box, three toggles (`Aa`, `ab` underlined, `.*`) with names and `aria-pressed`; a
+  chevron left of the box (`aria-expanded`) opens a Replace field and a **Preview replace** button on its own line
+  (open or not is remembered in `localStorage["cp-search"]` with the three switches). Measured at 1024×700 with a 180
+  and a 200px sidebar: every part inside the view, the switches inside the box, 60px or more left for the text.
 - Results use the returned spans for `<mark>`; a bad expression shows its message in `#grepStatus` in `--err`.
   The three switches sit inside the right end of the box (`.grep-opt`, not `.chip-btn`, whose 24px squares wouldn't
   leave room to read what's typed at 180px).
-- **Preview replace** posts, then for each returned proposal `state.proposals.set(id, p)`, calls `renderProposalList()`
-  and `renderReviewBar()`, opens `openReview(firstId)`, and toasts `12 changes in 5 files to review`; skipped files are
-  listed under the button with their reasons. The button is disabled with no search text or no results.
-- `app.js`: `openSession`'s "anything still waiting that wasn't drawn goes last" loop (line 277) and the `proposal`
-  event skip `source === "user"` changes, so they never become chat rows (3.2). In the Review list a user-made change
-  shows the label instead of codepilot's reason, and the Changes view heading reads "Waiting for review" rather than
-  "Proposed by codepilot" when any are the user's.
+- **Preview replace** sends the text, the switches and the filter as they are when pressed (not as last searched),
+  and the paths of tabs with unsaved edits. It then puts the returned and superseded proposals in `state.proposals`,
+  calls `renderProposalList()` and `renderReviewBar()`, opens `openReview(firstId)`, and toasts the server's counts
+  (`12 changes in 5 files to review`, adding ": more than the list shows" when the list had stopped at 300; the status
+  line says "Preview replace covers every match" then). Skipped files are listed under the button, each with its
+  reason. The button is disabled with no search text, or when the list shows no results for the text as it is. Enter
+  in the Replace field presses it.
+- **Out of date, said on screen.** The last preview (what it asked, and its changes' ids) is kept per session in
+  `localStorage["cp-replace:<sid>"]`. Whenever the review bar redraws, `replaceChangesChanged()` says under the button
+  which of them changed since the preview, with **Preview again** (which asks the same again). A failed Apply of
+  yours toasts with a **Preview again** button.
+- **Apply all, when codepilot and you both have changes waiting for one file:** codepilot's first, then yours
+  (`applyOrder`). Yours, being the whole file, then goes out of date; `bulkProposals` skips any change that went out of
+  date while it ran (it used to send it, and show an error), and `afterApplyAll` toasts "Your replacement went out of
+  date in {files}: codepilot's change to it was applied first", with **Preview again**, which takes codepilot's change
+  in. The other order would put codepilot's change out of date where it overlaps yours, and making it again takes a
+  turn; previewing again is free.
+- `app.js` (wiring): `byCodepilot(p)`, used in the checks listed above; the Changes view heading reads "Waiting for
+  review" rather than "Proposed by codepilot" when any change is yours. In the Review list your change shows its label
+  as its reason.
 
 ## Decisions
 
 - **Whole-file proposals.** A proposal is "this exact text becomes that text, found once". Per-match proposals would be
   hundreds of rows and would break on repeated lines; the whole file is one diff per file, which is how you review a
-  rename anyway. The cost is storing each file twice, bounded by 200 files of 1 MB.
+  rename anyway. The cost is storing each file twice, bounded by 200 files of 1 MB. (Kept. Corrected in how it's
+  checked: the file must be exactly as previewed, see above.)
 - **Literal by default.** The old behaviour guessed. The switch says what is happening.
 - **Told as the user's change.** "Proposal #7 was applied by the user" would have the model believe it proposed #7.
 - **No direct "Replace all".** It would be the one way to change files without a diff.
 
+## Decided while building (not in the first version)
+
+- One matcher and one file list for the view and for replace; ripgrep isn't used for either (measured above).
+- A match is at least one character, in the results and in a replacement.
+- `$` and backslash rules in the replacement, as above; a missing group is a 400.
+- Whole word is "no letter, digit or underscore either side", the same at every edge.
+- A second preview supersedes everything an earlier one left waiting, not just its files.
+- Apply all: codepilot's changes first, then yours.
+- An undone replacement is silent in the turn context, like a rejected one.
+- Unsaved files and links out of the folders are skipped and named at preview time.
+
 ## Tests
 
-- `tests/test_replace.py` (new): `pattern` for each switch and a bad expression; `plan` across two folders; `$1`; a
-  literal `$` and backslash in the replacement; binary, Latin-1 and oversized files skipped with reasons; the 200-file
-  stop; `propose` superseding an earlier preview; applying and undoing a planned change restores the bytes, CRLF kept.
-- `tests/test_server.py`: `grep` literal by default (`a.b` doesn't match `axb`), each switch, spans, the 400; the
-  replace endpoint's answer.
-- `tests/test_agent.py`: the turn context's sentence for an applied user-made change, and silence for a rejected one;
-  the system prompt is byte-identical before and after.
-- `tests/e2e/test_search_replace_ui.py` (new): the switches change the results and survive a reload; the highlight is
-  the match; a bad expression's message; Preview replace opens Review with one change per file and writes nothing;
-  Apply all writes; Undo restores; a second preview supersedes; no row is added to the chat; a skipped file is named.
+The tests each task names are in `tasks.md`, under each sub-task's `_Tests:` line.
