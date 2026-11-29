@@ -171,3 +171,103 @@ def test_a_notebook_git_cant_read_as_one_is_its_text_diff(changes):
     (repo / "a.ipynb").write_text("<<<<<<< HEAD\n{}\n=======\n{}\n>>>>>>> b\n")
     d = git_diff(client, sid)
     assert "diff --git a/a.ipynb b/a.ipynb" in d and "+<<<<<<< HEAD" in d
+
+
+# -- task 5: your own changes -------------------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def mine(cfg, store, repo):
+    from nbmake import SAMPLE
+
+    client = TestClient(create_app(cfg, store, Agent(cfg, store, llm=FakeLLM([]))))
+    sid = client.post("/api/sessions", json={"repo": str(repo)}, headers=H).json()["id"]
+    (repo / "a.ipynb").write_text(nb_text(SAMPLE, crlf=True))
+    return client, sid, repo
+
+
+def edit(client, sid, repo, **body):
+    mtime = str((repo / "a.ipynb").stat().st_mtime_ns)
+    return client.post(f"/api/sessions/{sid}/notebook/edit", json={"path": "a.ipynb", "base_mtime": mtime, **body},
+                       headers=H)
+
+
+def cells(repo):
+    from codepilot import textfile
+
+    return [(c.id, c.source) for c in notebook.scan(textfile.read(repo / "a.ipynb")).cells]
+
+
+def test_saving_a_cell_writes_that_cell_only_and_answers_the_notebook(mine):
+    client, sid, repo = mine
+    before = (repo / "a.ipynb").read_bytes()
+    r = edit(client, sid, repo, action="replace", cell="c1", source="df = load('mine.csv')")
+    assert r.status_code == 200, r.text
+    d = r.json()
+    assert d["mtime"] == str((repo / "a.ipynb").stat().st_mtime_ns) and d["cells"][1]["source"] == "df = load('mine.csv')"
+    assert d["cells"][1]["outputs"] == [] and d["cells"][1]["count"] is None  # (yours clear outputs too)
+    after = (repo / "a.ipynb").read_bytes()
+    nb = notebook.scan(before.decode())
+    a, b = nb.cells[1].span
+    assert after.startswith(before[:a]) and after.endswith(before[b:]) and b"\r\n" in after
+
+
+def test_a_file_changed_on_disk_asks_first_and_force_saves(mine):
+    client, sid, repo = mine
+    stale = str((repo / "a.ipynb").stat().st_mtime_ns)
+    (repo / "a.ipynb").write_text((repo / "a.ipynb").read_text().replace("# Sales", "# Jupyter's"))
+    body = {"path": "a.ipynb", "base_mtime": stale, "action": "replace", "cell": "c2", "source": "mine()"}
+    r = client.post(f"/api/sessions/{sid}/notebook/edit", json=body, headers=H)
+    assert r.status_code == 409 and "changed on disk" in r.json()["error"]
+    assert ("c2", "mine()") not in cells(repo)
+    r = client.post(f"/api/sessions/{sid}/notebook/edit", json={**body, "force": True}, headers=H)
+    assert r.status_code == 200 and ("c2", "mine()") in cells(repo) and cells(repo)[0][1].startswith("# Jupyter's")
+
+
+def test_add_delete_with_undo_move_and_clear(mine):
+    client, sid, repo = mine
+    before = (repo / "a.ipynb").read_bytes()
+    d = edit(client, sid, repo, action="insert", cell="c1", cells=[{"cell_type": "markdown", "source": "## Below"}]).json()
+    assert [c["type"] for c in d["cells"]][1:3] == ["code", "markdown"] and d["cells"][2]["source"] == "## Below"
+    d = edit(client, sid, repo, action="delete", cell=d["cells"][2]["id"]).json()
+    assert (repo / "a.ipynb").read_bytes() == before  # (the cell added, then deleted)
+    d = edit(client, sid, repo, action="delete", cell="c2").json()
+    assert "c2" not in [c for c, _ in cells(repo)] and d["undo"]["action"] == "restore"
+    d = edit(client, sid, repo, **d["undo"]).json()
+    assert (repo / "a.ipynb").read_bytes() == before  # Undo: byte for byte
+    edit(client, sid, repo, action="move", cell="c3", direction="up")
+    assert [c for c, _ in cells(repo)] == ["m1", "c1", "c3", "c2", "c4"]
+    edit(client, sid, repo, action="clear", cell="c1")
+    edit(client, sid, repo, action="clear", cell="")
+    from codepilot import textfile
+    assert all(c.value.get("outputs", []) == [] for c in notebook.scan(textfile.read(repo / "a.ipynb")).cells)
+
+
+def test_your_save_keeps_a_waiting_change_to_another_cell_and_outdates_one_to_this_cell(mine, store):
+    from codepilot import textfile
+
+    client, sid, repo = mine
+    text = textfile.read(repo / "a.ipynb")
+    for cid in ("c2", "c3"):
+        old, new = notebook.splice(text, {"action": "replace", "cell": cid, "source": f"codepilot_{cid}()"})
+        store.add_proposal(sid, "a.ipynb", old, new, "codepilot's")
+    d = edit(client, sid, repo, action="replace", cell="c3", source="mine()").json()
+    assert d["outdated"] == [2]
+    assert [p.status for p in store.list_proposals(sid)] == ["pending", "outdated"]
+    assert client.post("/api/proposals/1/apply", headers=H).status_code == 200
+    assert ("c2", "codepilot_c2()") in cells(repo) and ("c3", "mine()") in cells(repo)
+
+
+@pytest.mark.parametrize("body, status, why", [
+    ({"action": "replace", "cell": "c9", "source": "x"}, 400, "no cell c9"),
+    ({"action": "explode", "cell": "c1"}, 400, "Unknown action"),
+    ({"action": "move", "cell": "m1", "direction": "up"}, 400, "already the first"),
+    ({"action": "replace", "cell": "c1", "source": "x", "path": "agent/core.py"}, 400, "isn't a notebook"),
+    ({"action": "replace", "cell": "c1", "source": "x", "path": "../out.ipynb"}, 404, ""),
+])
+def test_edits_that_cant_be_made_say_why_and_write_nothing(mine, body, status, why):
+    client, sid, repo = mine
+    before = (repo / "a.ipynb").read_bytes()
+    r = edit(client, sid, repo, **body)
+    assert r.status_code == status and why in r.json().get("error", "")
+    assert (repo / "a.ipynb").read_bytes() == before
