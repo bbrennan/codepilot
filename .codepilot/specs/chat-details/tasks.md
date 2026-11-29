@@ -21,11 +21,22 @@ One branch and PR per task. After ui-review-fixes task 2 (`place.js`) and keyboa
     mode only focuses; the palette's command does the same; the sent message attaches exactly those lines, from Add
     lines and from ⌘L, for a plain path and one with spaces (failed before: the range was inside the quotes); the
     welcome page's shortcut list); test_palette_ui.py (the command's new title, by keyLabel)_
-- [ ] 2. Copy a reply, and code blocks that say their language (`feature/reply-copy`)
+- [x] 2. Copy a reply, and code blocks that say their language (`feature/reply-copy`)
   - Test first (Playwright): Copy by mouse and by keyboard; the clipboard's text; the language label; the names.
-  - `static/replies.js` (new), `index.html`, `app.js` (`endText`, the `assistant` case, `md()`: one line each),
-    `app.css`.
+  - `static/replies.js` (new), `index.html`, `app.js` (`endText` and the `assistant` case call `replyDone`; `md()`
+    writes the label and names the code button; `chatClick` copies code through `copyText`), `app.css`;
+    `docs/usage.md` (Talking to it: Copy a reply), `docs/architecture.md` (script list).
   - _Requirements: 2.1, 2.2, 2.3_
+  - _Tests: tests/e2e/test_reply_copy_ui.py (new: Copy by mouse gives the reply's Markdown with its fence, live and
+    after a reload, saying "Copied reply"; hidden until hover or focus, and Shift+Tab reaches it on a reply with no
+    link or code, Enter copies; no button while a reply streams, one when it ends; a stopped reply copies with
+    `_(stopped)_`, the same after a reload; each reply of a turn with steps has its own Copy; the label is the fence's
+    first word as written (`python`, `py`, `sh` from `sh  extra`), escaped, nothing without one; the code button
+    copies only the code, says "Copied code", and goes through `copyText`'s fallback when the clipboard refuses; the
+    second-opinion card's block is styled, labelled and copies; the reply's Copy is in view at the end of an 80-line
+    reply and of replies with code first, alone and last, at 1024×700 with the chat at 300px, overlapping neither the
+    code's Copy, the label, the code nor the words, and the label never covers code; replies stay in the chat during
+    a plan, and Copy works wherever a reply is drawn; both names, "Copy reply" and "Copy code")_
 - [ ] 3. Memory & context in folding sections (`feature/memory-sections`)
   - Test first (Playwright): what is open at first; a fold remembered; the notes draft kept; paths with `~` that wrap.
   - `static/memoryview.js` (new: `renderMemory` and `renderUsage` moved, then the sections), `index.html`, `app.js`
