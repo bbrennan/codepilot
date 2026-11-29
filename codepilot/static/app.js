@@ -342,7 +342,7 @@ $("#collapseTreeBtn").onclick = () => { state.expanded.clear(); renderTree(); };
 async function fetchDir(path) {
   if (state.tree.has(path)) return state.tree.get(path);
   const d = await api(`/api/sessions/${state.sid}/files?path=${encodeURIComponent(path)}`);
-  state.tree.set(path, d.entries || []); disk.dirs.set(path, d.stamp);
+  state.tree.set(path, d.entries || []); diskOf(state.sid).dirs.set(path, d.stamp);
   return d.entries || [];
 }
 
@@ -350,9 +350,16 @@ async function fetchDir(path) {
 // changes something. The page asks every 2 s (while visible) and straight after each agent step, for a stamp
 // of each folder shown and the mtime of each open file; only what changed is reloaded.
 const disk = { dirs: new Map(), git: new Map(), busy: false, sid: null, warned: new Set() };
+// The stamps are one session's: another starts them again. Wherever one is written (the tree's listings, too), not only
+// in checkDisk: there, the first check after a load threw away what the listings had stamped, so every folder looked
+// changed, and the tree was listed again and the Changes list redrawn under your focus.
+function diskOf(sid) {
+  if (disk.sid !== sid) { disk.sid = sid; disk.dirs.clear(); disk.git.clear(); disk.warned.clear(); }
+  return disk;
+}
 async function checkDisk() {
   if (!state.sid || !state.workspace || disk.busy || document.hidden) return;
-  if (disk.sid !== state.sid) { disk.sid = state.sid; disk.dirs.clear(); disk.git.clear(); disk.warned.clear(); }
+  diskOf(state.sid);
   const dirs = [...new Set([".", ...state.expanded, ...openAddedFolders()])].filter((p) => state.tree.has(p)); // (folders.js)
   const tabs = state.tabs.filter((t) => t.kind === "file" && !t.global && t.content != null && t.mtime);
   if (!dirs.length && !tabs.length) return;
