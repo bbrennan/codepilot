@@ -88,7 +88,7 @@ function hydrateIcons(root = document) {
     el.dataset.iconDone = "1";
   }
 }
-const TOOL_ICONS = { read_file: "eye", list_files: "files", search_code: "search", git: "branch", run_tests: "beaker", run_command: "terminal",
+const TOOL_ICONS = { read_file: "eye", read_notebook: "eye", list_files: "files", search_code: "search", git: "branch", run_tests: "beaker", run_command: "terminal",
   propose_edit: "edit", explore: "sparkle", update_plan: "list", open_workspace: "folderOpen", list_traces: "pulse", trace_outline: "pulse",
   search_traces: "pulse", read_trace: "pulse", load_skill: "brain", remember: "brain", cloudwatch_logs: "server",
   write_spec: "list", update_task: "list" }; // spec steps: the Specs view's icon

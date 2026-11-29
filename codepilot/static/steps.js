@@ -11,6 +11,7 @@ const STEP_TEXT = {
   // Without end_line, read_file reads a window from start_line, not the rest of the file: say "from line", not "–end".
   read_file: (i) => ["Read", i.path + (i.end_line ? ` lines ${i.start_line || 1}–${i.end_line}`
     : i.start_line > 1 ? ` from line ${i.start_line}` : "")],
+  read_notebook: (i) => ["Read", i.path + (i.cells ? ` cells ${i.cells}` : "") + (i.outputs === "full" ? " with its outputs" : "")],
   search_code: (i) => ["Searched for", i.pattern + (i.path && i.path !== "." ? ` in ${i.path}` : "")],
   git: (i) => ["Ran", `git ${i.args || ""}`.trim()],
   explore: (i) => ["Explored:", firstLine(i.task)],
@@ -121,7 +122,7 @@ function foldChangeStep(id) {
 // Reads grouped: read-only steps in a row (nothing between them but thinking) fold into one row that says what they did
 // ("Read 3 files, searched twice") and opens to the steps. An error never folds: it stands alone and splits the run.
 // Live, several calls made at once arrive before their results, so a group can exist before one of its steps fails.
-const READ_STEPS = new Set(["read_file", "list_files", "search_code", "git", "list_traces", "trace_outline",
+const READ_STEPS = new Set(["read_file", "read_notebook", "list_files", "search_code", "git", "list_traces", "trace_outline",
   "search_traces", "read_trace", "recall"]);
 const TRACE_STEPS = ["list_traces", "trace_outline", "search_traces", "read_trace"];
 const times = (n) => n === 1 ? "once" : n === 2 ? "twice" : `${n} times`;
@@ -139,7 +140,7 @@ function fileKey(path) {
 // What a run of read-only steps did, in words. Files are counted once each: seven reads of one file read one file.
 function readsSummary(steps) {
   const of = (...names) => steps.filter((s) => names.includes(s.dataset.read));
-  const parts = [], files = of("read_file"), keys = new Set(files.map((s) => fileKey(s.dataset.obj)));
+  const parts = [], files = of("read_file", "read_notebook"), keys = new Set(files.map((s) => fileKey(s.dataset.obj)));
   if (files.length) parts.push(keys.size === 1 ? `read ${fileKey(files[0].dataset.obj)}${files.length > 1 ? " " + times(files.length) : ""}` : `read ${keys.size} files`);
   const n = (name) => of(name).length;
   if (n("search_code")) parts.push(`searched ${times(n("search_code"))}`);
@@ -173,7 +174,7 @@ function refreshReadGroup(g) {
 
 function readStepAdded(el, ev) {
   if (!READ_STEPS.has(ev.name)) return;
-  el.dataset.read = ev.name; el.dataset.obj = ev.name === "read_file" ? String(ev.input?.path || "") : "";
+  el.dataset.read = ev.name; el.dataset.obj = ["read_file", "read_notebook"].includes(ev.name) ? String(ev.input?.path || "") : "";
   let prev = el.previousElementSibling; const thinking = [];
   while (prev?.matches(".thinking")) { thinking.unshift(prev); prev = prev.previousElementSibling; }
   // Filed under a task card, rows that were apart in the chat (words or a message between them) are next to each other.
