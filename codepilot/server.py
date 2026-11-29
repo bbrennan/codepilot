@@ -33,7 +33,7 @@ from starlette.routing import Mount, Route, WebSocketRoute
 
 from .http_input import HANDLERS, json_body
 from . import (checkpoints, checks, diagnostics, folders, github, gitkeep, gitwork, images, mentions, models, modes,
-               plans, replace, skills, spec_runs, specs, steering, textfile, traces, uploads, verification, version)
+               notebook_routes, plans, replace, skills, spec_runs, specs, steering, textfile, traces, uploads, verification, version)
 from .agent import Agent, history_events
 from .config import TIER_CHOICES, TIERS, Config
 from .static_files import RevalidatedStaticFiles
@@ -1128,6 +1128,12 @@ def create_app(cfg: Config, store: Store | None = None, agent: Agent | None = No
                  ".webp": "image/webp", ".svg": "image/svg+xml", ".ico": "image/x-icon", ".bmp": "image/bmp",
                  ".avif": "image/avif"}
 
+    def notebook_view(request: Request) -> Response:  # notebook_routes.py; blocking I/O: runs in a worker thread
+        return notebook_routes.view(ctx_for(request.path_params["sid"]), request)
+
+    def notebook_output(request: Request) -> Response:  # (one image of it)
+        return notebook_routes.output(ctx_for(request.path_params["sid"]), request)
+
     def raw_file(request: Request) -> Response:  # blocking I/O: runs in a worker thread
         """An image from the workspace, for Markdown previews and the image viewer. Images only, and served
         so it can never run script in this page's origin (an SVG can carry script)."""
@@ -1365,6 +1371,8 @@ def create_app(cfg: Config, store: Store | None = None, agent: Agent | None = No
         Route("/api/sessions/{sid}/fs", needs_workspace(fs), methods=["POST"]),
         Route("/api/sessions/{sid}/upload", needs_workspace(upload), methods=["PUT"]),
         Route("/api/sessions/{sid}/raw", needs_workspace(raw_file)),
+        Route("/api/sessions/{sid}/notebook", needs_workspace(notebook_view)),
+        Route("/api/sessions/{sid}/notebook/output", needs_workspace(notebook_output)),
         Route("/api/sessions/{sid}/specs", needs_workspace(spec_list)),
         Route("/api/sessions/{sid}/specs", needs_workspace(spec_create), methods=["POST"]),
         Route("/api/sessions/{sid}/specs/{name}/{action}", needs_workspace(spec_action), methods=["POST"]),
