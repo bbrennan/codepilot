@@ -146,7 +146,7 @@ const LANG_FOR = {
 };
 
 function editorExtensions(tab) {
-  const lang = LANG_FOR[extOf(tab.path)];
+  const lang = tab.lang !== undefined ? tab.lang : LANG_FOR[extOf(tab.path)]; // (a notebook's cell names its own)
   return [
     CM.lineNumbers(), CM.highlightActiveLineGutter(), CM.highlightActiveLine(), CM.highlightSpecialChars(),
     CM.history(), CM.drawSelection(), CM.dropCursor(), CM.EditorState.allowMultipleSelections.of(true),
@@ -165,7 +165,7 @@ function editorExtensions(tab) {
       { key: "Ctrl-g", run: CM.gotoLine, preventDefault: true },
       ...CM.searchKeymap, ...CM.historyKeymap, ...CM.defaultKeymap,
     ])),
-    CM.EditorView.contentAttributes.of({ "aria-label": `Edit ${tab.path}`, spellcheck: "false", autocorrect: "off",
+    CM.EditorView.contentAttributes.of({ "aria-label": `Edit ${tab.label || tab.path}`, spellcheck: "false", autocorrect: "off",
       autocapitalize: "off" }),
   ];
 }

@@ -238,18 +238,16 @@ def test_the_cells_are_one_tab_stop_and_up_and_down_move_between_them(page, serv
     write(server, sample())
     open_app(page)
     open_nb(page)
-    page.locator("#editor [data-view-mode='json']").focus()
-    page.keyboard.press("Tab")  # Add to chat, Reload, then the cells
-    page.keyboard.press("Tab")
-    page.keyboard.press("Tab")
+    page.locator("#fReload").focus()
+    page.keyboard.press("Tab")  # (the bar's last control, then the cells)
     assert page.evaluate("document.activeElement.dataset.cell") == "1"
     page.keyboard.press("ArrowDown")
     page.keyboard.press("ArrowDown")
     assert page.evaluate("document.activeElement.dataset.cell") == "3"
     assert page.evaluate("document.activeElement.getAttribute('aria-current')") == "true"
-    assert page.locator("#nbCells [tabindex='0']").count() == 3  # the cell and its two buttons, nothing else
+    assert page.locator("#nbCells [tabindex='0']").count() == 5  # the cell and its four buttons, nothing else
     page.keyboard.press("Tab")  # into the cell's own buttons
-    assert page.evaluate("document.activeElement.dataset.nbAdd") == "3"
+    assert page.evaluate("document.activeElement.dataset.nbEdit") == "3"
     page.keyboard.press("Shift+Tab")
     page.keyboard.press("End")
     assert page.evaluate("document.activeElement.dataset.cell") == "6"

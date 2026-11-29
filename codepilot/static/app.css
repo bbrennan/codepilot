@@ -1012,7 +1012,7 @@ details.card.prop:has(.status.outdated), details.card.prop:has(.status.supersede
 /* ---------- a notebook's cells (notebookview.js) ---------- */
 .nb-scroll { background: var(--bg-2); }
 .nb-cells { max-width: 1000px; margin: 0 auto; padding: 12px 16px 60px; }
-.nb-cell { position: relative; display: grid; grid-template-columns: 52px minmax(0, 1fr); gap: 0 8px; padding: 6px 36px 6px 0; border-left: 2px solid transparent; border-radius: var(--r-sm); }
+.nb-cell { position: relative; display: grid; grid-template-columns: 52px minmax(0, 1fr); gap: 0 8px; padding: 6px 8px 6px 0; border-left: 2px solid transparent; border-radius: var(--r-sm); }
 .nb-cell + .nb-cell { margin-top: 6px; }
 .nb-cell:hover { background: var(--bg-1); }
 .nb-cell.sel { border-left-color: var(--accent); background: var(--bg-1); }
@@ -1039,10 +1039,18 @@ details.card.prop:has(.status.outdated), details.card.prop:has(.status.supersede
 .nb-html thead th { background: var(--bg-3); }
 .nb-html img { max-width: 100%; }
 .nb-other, .nb-cut { margin-top: 2px; font-size: var(--fs-sm); }
-.nb-acts { position: absolute; top: 4px; right: 4px; display: flex; flex-direction: column; gap: 2px; opacity: 0; }
-.nb-cell:hover .nb-acts, .nb-cell:focus-within .nb-acts, .nb-cell.sel .nb-acts { opacity: 1; }
+/* A cell's buttons: a row over its top right corner, as Jupyter's; hidden, they take no clicks (a short cell's would
+   otherwise lie under its neighbour's) */
+.nb-acts { position: absolute; top: 2px; right: 10px; z-index: 2; display: flex; gap: 2px; padding: 2px; background: var(--bg-1); border: 1px solid var(--line); border-radius: var(--r-md); opacity: 0; pointer-events: none; }
+.nb-cell:hover .nb-acts, .nb-cell:focus-within .nb-acts, .nb-cell.sel .nb-acts { opacity: 1; pointer-events: auto; }
+.nb-cell:has(.nb-edit) .nb-acts { display: none; } /* (the editor has its own Save and Done) */
 .nb-note { padding: 24px 32px; color: var(--fg-2); font-size: var(--fs-body); }
 .nb-why b { color: var(--fg); }
+/* a cell being edited (notebookedit.js): the code editor in place of its source, as tall as its text up to 70% of the view */
+.nb-edit { border: 1px solid var(--line-2); border-radius: var(--r-md); overflow: hidden; background: var(--bg-2); }
+.nb-edit-bar { display: flex; align-items: center; gap: 6px; padding: 3px 6px 3px 10px; border-bottom: 1px solid var(--line); background: var(--bg-1); font-size: var(--fs-sm); }
+.nb-edit-host.code-edit { flex: none; max-height: 70vh; }
+.nb-menu { font-size: 14px; line-height: 1; }
 /* a switcher row's Delete (sessions.js): shown on the row under the mouse or the keys */
 .sess-opt .sess-del { visibility: hidden; flex: none; margin-left: 2px; }
 .sess-opt:hover .sess-del, .sess-opt.hi .sess-del { visibility: visible; }
