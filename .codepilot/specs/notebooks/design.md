@@ -11,11 +11,14 @@ Apply, Reject, Undo, auto-apply, Verify, turn checkpoints, "out of date" and the
 
 - `is_notebook(path) -> bool`: the name ends in `.ipynb`.
 - `scan(text) -> Notebook`: one pass over the text with `json.JSONDecoder().raw_decode`, walking the top-level object
-  and its `cells` list by hand so that it knows **where each cell is in the text**. For each cell: its parsed value, the
+  and its `cells` list by hand so that it knows **where each cell is in the text**. (Built: the `cells` list is walked
+  in the same pass as the top level, not decoded and then walked again, and conflict markers are looked for only when
+  the text doesn't parse: a marker can't be inside valid JSON. On a 50 MB notebook `scan` takes about what
+  `json.loads` does, 155 ms here.) For each cell: its parsed value, the
   span of the whole cell, and the spans of the values of `source`, `outputs` and `execution_count`. Also `nbformat`,
   `nbformat_minor`, the kernel's name and language, and the indentation in use. Raises `NotebookError` with a sentence a
   person can read: not JSON (with the line), conflict markers, no `cells` list, format older than 4.
-- `reading(nb, cells=None, outputs="summary") -> str`: what codepilot reads (requirement 2). One block per cell:
+- `reading(nb, cells=None, outputs="summary", limit) -> str`: what codepilot reads (requirement 2). One block per cell:
 
   ```
   [4] code · id 3f2a91c0 · ran as [7]
@@ -26,13 +29,16 @@ Apply, Reject, Undo, auto-apply, Verify, turn checkpoints, "out of date" and the
   → error KeyError: 'region'  (last 3 frames) ...
   ```
 
-  An output's short form prefers `text/plain` over `text/html`. `cells` is a number, a range or an id. With
-  `outputs="full"` the named cells' text comes whole. The caller clips with the usual limit; what didn't fit is listed
-  as one line per cell (number, id, type, first line of source).
+  An output's short form prefers `text/plain` over `text/html`. `cells` is a number, a range (`3-5`, `4-`) or an id.
+  With `outputs="full"` the named cells' text comes whole. (Built: `reading` stops at `limit` itself and lists what
+  didn't fit, one line per cell (number, id, type, first line of source). A caller clipping the text afterwards can't
+  know which cells it cut.) `attachment(text, start, end, limit)` is the same for an `@` reference.
 - `images(nb, cell) -> list[bytes]`: a cell's image outputs, for `outputs="full"`.
 - `view(nb) -> dict`: what the page draws (requirement 1): cells with source, run number and outputs as
   `{kind: "text" | "error" | "html" | "image" | "other", ...}`. Text and HTML are included up to 200 KB an output and
-  say when they were cut. An image is `{mime, size, n}`: fetched by its own request, never inlined in this answer.
+  say when they were cut. An image is `{mime, size, n}`: fetched by its own request, never inlined in this answer, and
+  its size is worked out from the base64's length, not by decoding it. An output whose bundle has a type that needs
+  script (a widget, Plotly) is "other" even when it also has HTML: that HTML is usually the script's loader.
 - `splice(text, edit) -> tuple[str, str]`: the smallest piece of the file an edit touches, before and after
   (requirement 4.3). `edit` is `replace` (cell, source), `insert` (after a cell or at the top, cells), `delete` (cell),
   `move` (cell, up or down) or `clear` (a cell's outputs, or all).
@@ -73,9 +79,15 @@ Apply, Reject, Undo, auto-apply, Verify, turn checkpoints, "out of date" and the
 
 ## 3. Server wiring (`server.py`)
 
-- `GET /api/sessions/{sid}/notebook?path=` → `{path, mtime, cells, kernel, language, nbformat}` from `notebook.view`,
-  or `{path, mtime, error}`. Its own limit, 50 MB, not `MAX_VIEW_BYTES`. Runs in a worker thread.
-- `GET /api/sessions/{sid}/notebook/output?path=&cell=&n=` → one image's bytes, with the headers `raw_file` sends
+The two notebook endpoints' code is in `codepilot/notebook_routes.py` (built so: `server.py` has a one-line handler
+for each and the routes). It keeps the last notebook read, by path, mtime and size, so a tab of 40 charts isn't read
+40 times.
+
+- `GET /api/sessions/{sid}/notebook?path=` → `{path, mtime, size, cells, kernel, language, nbformat}` from
+  `notebook.view`, or `{path, mtime, size, error}`. Its own limit, 50 MB, not `MAX_VIEW_BYTES`. Runs in a worker thread.
+  (`size` tells the page whether the JSON view can be had: over 2 MB the files endpoint refuses.)
+- `GET /api/sessions/{sid}/notebook/output?path=&cell=&n=` (or `&att=name`, a Markdown cell's attachment) → one
+  image's bytes, with the headers `raw_file` sends
   (`Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; sandbox`, `nosniff`), so an SVG can't run
   script in the page's origin. Only image types are served.
 - `POST /api/sessions/{sid}/notebook/edit` `{path, base_mtime, force, action, …}` (task 5) → `splice`, `check`,
@@ -95,20 +107,30 @@ Apply, Reject, Undo, auto-apply, Verify, turn checkpoints, "out of date" and the
 A notebook tab is a file tab with a notebook view, as a Markdown file is a file tab with a preview: the same tab id
 (`file:<path>`), so reload on change, restore, rename, delete, git marks and recent files all keep working.
 
-- `openFile`: for a notebook, ask the notebook endpoint and open the tab with `tab.nb`. `renderFileTab`: one line,
-  `if (tab.nb && tab.view !== "json") return renderNotebookTab(tab)`. The JSON view asks the `files` endpoint as today
-  (and says "too large to show as text" over 2 MB).
+- `openFile`: for a notebook, ask the notebook endpoint and open the tab with `tab.nb`. (Built: one line at the top of
+  `openFile`, before the open-tab check, because for a notebook `line` is a cell.) `renderFileTab`: one line,
+  `if (tab.nb && (tab.view !== "json" || tab.tooLarge)) return renderNotebookTab(tab)`, and the JSON view's bar gets
+  the Notebook / JSON switch. The JSON view asks the `files` endpoint as today (and says "too large to show as text"
+  over 2 MB). `checkDisk` gets one line too: a notebook that changed on disk reloads as a notebook (the files endpoint
+  would refuse one over 2 MB, and its cells would not be redrawn).
 - The bar: crumbs, "23 cells · python3", the Notebook / JSON switch (`viewSwitch`'s pattern), Add to chat, Reload, and
   later Clear all outputs and Run all.
 - A cell: a narrow rail with its number and run number; the source (`highlight` with the notebook's language) or the
   rendered Markdown (`renderDoc`, the Markdown preview's path, with `attachment:` images taken from the cell); outputs
-  below; buttons that show on hover and on focus inside the cell.
-- Outputs: text in a `<pre>` with colour codes removed. HTML through `DOMPurify.sanitize` with the same options as
-  `renderDoc`; with the vendor script missing it is shown as text, never as HTML. An image is
+  below; buttons that show on hover and on focus inside the cell. (Built: DOMPurify drops an `attachment:` address and
+  `renderDoc` takes any other for a file beside the notebook, so the name goes through both as a `data:image/`
+  placeholder and is then pointed at the cell's attachment.)
+- Outputs: text in a `<pre>` with colour codes removed. HTML through the same cleaning as `renderDoc`; with the vendor
+  script missing it is shown as text, never as HTML. (Built: `renderDoc`'s cleaning is moved, unchanged, into
+  `cleanDocHtml` in `app.js`, which both call. Passing an output's HTML through `renderDoc` itself would parse it as
+  Markdown, and a DataFrame's indented lines would become code blocks.) An image from the web in an HTML output is
+  loaded, as it is in Markdown preview: the page has no policy against it, and both behave the same. An image is
   `<img src="…/notebook/output?…">`. A tall output gets `max-height` and **Show all**.
-- The place: `tab.topCell` and an offset, written on scroll and used on every redraw and by `tabstate.js`.
+- The place: `tab.topCell` and an offset, written on scroll and used on every redraw and by `tabstate.js`. (Built:
+  the top cell's id is kept too, so a cell added above it, by Jupyter or git, doesn't move what you were reading.)
 - Keyboard lives in `a11y.js`, as for the line numbers: the cell list is one tab stop with a current cell.
-- `refSelection` (from chat-details) answers `path:4` when the current tab is a notebook with a current cell.
+- `selectionRef` in `linesel.js` (the design called it `refSelection`) answers `path:4` when the current tab is a
+  notebook with a current cell, by asking `notebookRef` in `notebookview.js`.
 
 ## 5. `static/notebookedit.js` (new, task 5): your own changes
 
@@ -165,7 +187,7 @@ A notebook tab is a file tab with a notebook view, as a Markdown file is a file 
   a file's does; auto-apply; two waiting edits to different cells both apply, in either order; a second edit of one
   cell replaces the first; `read_file` and `propose_edit` refuse; images come back as images; the tool list and the
   system prompt are byte-identical before and after a turn.
-- `tests/test_server.py`: the three endpoints; the image headers; a notebook over 2 MB opens; `git` puts a notebook's
+- `tests/test_server.py` (built: the notebook endpoints in `tests/test_notebook_routes.py`, beside the module): the three endpoints; the image headers; a notebook over 2 MB opens; `git` puts a notebook's
   diff by cell beside other files' diffs; `@a.ipynb:3-5`; Preview replace skips a notebook and names it.
 - `tests/e2e/test_notebook_ui.py` (new): a fixture notebook made in the test (Markdown, code, a table, a PNG, an error,
   a widget): what each shows; a `<script>` and an `onerror` in an HTML output and in Markdown do nothing (the page logs
