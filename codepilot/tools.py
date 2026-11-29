@@ -17,8 +17,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from . import (checks, deps_guard, folders, github, gitcmd, images, plans, procenv, skills, spec_profiles, specs,
-               steering, task_tests, task_tree, textfile, traces, webtools)
+from . import (checks, deps_guard, folders, github, gitcmd, images, notebook, plans, procenv, skills, spec_profiles,
+               specs, steering, task_tests, task_tree, textfile, traces, webtools)
 from .config import Config
 from .store import Store
 
@@ -165,6 +165,7 @@ def list_files(ctx: ToolContext, path: str = ".", pattern: str = "", limit: int 
 
 
 def read_file(ctx: ToolContext, path: str, start_line: int = 1, end_line: int | None = None) -> str:
+    _not_a_notebook(path, "read it with read_notebook")
     target = ctx.resolve(path)
     if target.is_dir():
         raise ToolError(f"{path!r} is a directory; use list_files")
@@ -750,6 +751,12 @@ def remember(ctx: ToolContext, note: str) -> str:
     return "Saved to this workspace's notes."
 
 
+def _not_a_notebook(path: str, how: str) -> None:
+    """The plain file tools refuse a notebook: its JSON is mostly outputs (base64), and editing it as text breaks it."""
+    if notebook.is_notebook(path.strip()):
+        raise ToolError(f"{path.strip()} is a notebook: {how} (cells, not JSON)")
+
+
 # -- proposals ------------------------------------------------------------------------------------
 
 
@@ -845,6 +852,8 @@ def revert_proposal(root: Path, proposal, added: Sequence[Path] = ()) -> None:
 
 
 def build_tools(cfg: Config) -> list[Tool]:
+    from . import notebook_tools  # (it builds on this module)
+
     s, i, n = {"type": "string"}, {"type": "integer"}, {"type": "number"}
     tools = [
         Tool("open_workspace", "Switch this session to a directory on this machine (absolute path or ~/...). "
@@ -856,6 +865,13 @@ def build_tools(cfg: Config) -> list[Tool]:
                    "limit": i}), list_files),
         Tool("read_file", "Read a file with line numbers. Reads 500 lines by default; use start_line/end_line "
              "for more.", _obj({"path": s, "start_line": i, "end_line": i}, ["path"]), read_file),
+        Tool("read_notebook", "Read a Jupyter notebook (.ipynb) as cells: each cell's number, id, type and source, and "
+             "its outputs in short (the first lines of text, an error's last frames, an image's type and size). "
+             "`cells` picks some: a number '4', a range '3-5' or an id. outputs='full' gives those cells' outputs "
+             "whole, with their images attached so you can look at a chart.",
+             _obj({"path": s, "cells": {**s, "description": "e.g. '4', '3-5', '7-' or a cell id; empty for all"},
+                   "outputs": {"type": "string", "enum": ["summary", "full"]}}, ["path"]),
+             notebook_tools.read_notebook),
         Tool("search_code", "Regex search over workspace files (Python `re` syntax). Returns file:line: text.",
              _obj({"pattern": s, "path": s, "glob": {**s, "description": "e.g. '*.py'"}, "max_results": i},
                   ["pattern"]), search_code),

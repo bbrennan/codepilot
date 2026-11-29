@@ -397,7 +397,7 @@ class Agent:
     def _file_steering(self, ctx: ToolContext, tu: dict) -> list:
         """fileMatch docs for a file the model just read or edited (each loads once per session), as (doc, the folder
         it belongs to) pairs: its file references resolve there."""
-        if tu["name"] not in ("read_file", "propose_edit") or ctx.root is None:
+        if tu["name"] not in ("read_file", "propose_edit", "read_notebook") or ctx.root is None:
             return []
         try:
             path = ctx.resolve(str(tu["input"].get("path", "")), must_exist=False)

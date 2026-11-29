@@ -411,3 +411,18 @@ def attachment(text: str, start: int | None, end: int | None, limit: int) -> tup
         return reading(nb, None if not start else str(start) if start == end else f"{start}-{end}", limit=limit), attrs
     except NotebookError as exc:  # cells it doesn't have
         return f"({exc})", attrs
+
+
+def images(nb: Notebook, cells: str | int | None = None) -> list[tuple[int, int, str, bytes]]:
+    """The image outputs of the cells asked for (all of them for None), in order: (cell number, output n, type, bytes),
+    so codepilot can look at a chart."""
+    found = []
+    for c in select(nb, cells):
+        outs = c.value.get("outputs") if c.kind == "code" and isinstance(c.value.get("outputs"), list) else []
+        for n, out in enumerate(outs):
+            if isinstance(out, dict) and output_kind(out)[0] == "image":
+                mime = output_kind(out)[1]
+                data = image_bytes(mime, out["data"][mime])
+                if data:
+                    found.append((c.number, n, mime, data))
+    return found

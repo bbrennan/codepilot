@@ -234,6 +234,11 @@ cell its run number (`[7]`, or `[ ]` if it hasn't run). The bar says how many ce
   `@notebook.ipynb` attaches the notebook as codepilot reads it (each cell's source, and its outputs in short: the
   first lines of text, an error's last frames, an image's type and size), never its JSON; `@notebook.ipynb:3-5`
   attaches cells 3 to 5.
+- **codepilot reads cells, not JSON.** It reads a notebook as you see it: each cell's number, id, type and source,
+  and its outputs in short (an image as its type and size, never its bytes as text). It can ask for some cells (one, a
+  range, or by id) and for their outputs whole, with the images themselves, so it can look at a chart. A notebook too
+  long to read at once is read as far as it fits, with the rest listed one line per cell for it to ask for. Its plain
+  file tool refuses a notebook and points it at the notebook tool.
 - **By keyboard** the cells are one Tab stop: Up and Down move between them (Home, End), Shift extends the cells
   picked, and Tab goes into the current cell's buttons. A click picks a cell (Shift-click, several). After a reload
   the tab comes back at the cell it was on.

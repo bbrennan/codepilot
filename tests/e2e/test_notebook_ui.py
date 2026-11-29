@@ -363,3 +363,25 @@ def test_deleting_an_open_notebook_closes_its_tab(page, server, session):
     page.locator("#dialogOk").click()
     page.wait_for_function("() => !state.tabs.length")
     assert page.locator("#nbCells").count() == 0
+
+
+# -- task 2: codepilot reads cells ------------------------------------------------------------------------------------
+
+
+STEPS = """() => [...document.querySelectorAll('#transcript details.tool')].map((d) =>
+  [d.querySelector(':scope > summary .tverb')?.textContent, d.querySelector(':scope > summary .targ')?.textContent]
+    .filter(Boolean).join(' ').trim())"""
+
+
+def test_a_notebook_read_says_which_cells_and_folds_with_other_reads(page, server, session):
+    open_app(page)
+    page.evaluate("""() => {
+      render({ type: 'tool_call', id: 'r1', name: 'read_notebook', input: { path: 'sales.ipynb', cells: '3-5' } });
+      render({ type: 'tool_result', id: 'r1', name: 'read_notebook', output: '[3] code', is_error: false });
+      render({ type: 'tool_call', id: 'r2', name: 'read_notebook', input: { path: 'sales.ipynb', outputs: 'full' } });
+      render({ type: 'tool_result', id: 'r2', name: 'read_notebook', output: '[1] code', is_error: false });
+      render({ type: 'tool_call', id: 'r3', name: 'read_file', input: { path: 'agent/core.py' } });
+      render({ type: 'tool_result', id: 'r3', name: 'read_file', output: '1 def add', is_error: false }); }""")
+    steps = page.evaluate(STEPS)
+    assert steps[0] == "Read 2 files"  # (one notebook twice, and a file: the group's words)
+    assert "Read sales.ipynb cells 3-5" in steps and "Read sales.ipynb with its outputs" in steps
