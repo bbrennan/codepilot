@@ -55,10 +55,16 @@ Apply, Reject, Undo, auto-apply, Verify, turn checkpoints, "out of date" and the
 - `new(cells) -> str`: a notebook that didn't exist: format 4.5, a `python3` kernelspec, ids, indent 1, a final
   newline: what Jupyter itself writes.
 - `diff(rel, before, after) -> str`: a unified diff by cell (requirement 3). Cells are matched by id, and without ids by
-  comparing type and source in order (`difflib.SequenceMatcher`). **One hunk per changed cell**, with the cell named
-  where a diff names a function: `@@ -1,3 +1,4 @@ cell 4 · code`. `diff.js` already reads that text. Lines are source
+  comparing type and source in order (`difflib.SequenceMatcher`). (Built: **each changed cell's hunks** are a unified
+  diff of its source with three lines of context, every one headed with the cell where a diff names a function:
+  `@@ -1,3 +1,4 @@ cell 4 · code`. One hunk for the whole cell would show every line of a long cell for a one-line
+  change.) `diff.js` already reads that text. Lines are source
   lines. An added or deleted cell is a hunk of only `+` or only `-` lines headed `cell 5 · markdown · added`; a moved
   one is a single line. Outputs are one line, `outputs: 3, cleared` or `outputs changed`, and only when they differ.
+  (Built: these lines are written as `\ …`, which `diff.js` already draws as a note, as it draws "\ No newline at end
+  of file". The run number is said in the same line, `run [1] → [5]`, and a cell's own metadata as `cell metadata
+  changed`. The notebook's metadata is `metadata changed` under a `notebook` heading, and a change of formatting alone
+  is said once. A fragment has no numbers, so its cells are headed by id: `cell 3f2a91c0 · code`.)
   Either side may be a whole notebook, one cell's JSON, or empty (a new file): proposals keep fragments, not files.
   If a side can't be read as any of these the answer is the plain text diff.
 
@@ -76,6 +82,11 @@ Apply, Reject, Undo, auto-apply, Verify, turn checkpoints, "out of date" and the
 - Built: places that pick out tools by name needed the notebook tools beside the file tools. `read_notebook` in
   `agent._file_steering` (a fileMatch steering doc loads when a notebook is read), the compaction summary's files
   (`context.py`), and the chat's step words and read grouping (`steps.js`, the icon in `app.js`).
+- Built: `unified_diff`'s text diff moved, unchanged, to `textfile.unified`, which `notebook.diff` falls back to. Every
+  caller of `unified_diff` was checked: `propose_edit` and the four paths in `server._proposal_json` (applied: before
+  and after; your replacement: the whole file; waiting: against the file; out of date: the change's own fragments).
+  The only other diff of a file is the Changes view's `git diff` (3.2). The model's own read-only `git` tool can still
+  print a notebook's JSON diff (`git diff a.ipynb`): the requirements don't cover it, so it's left as it is.
 - `tools.py` wiring: the two `Tool` entries in `build_tools`; `read_file` and the model's `propose_edit` raise
   `ToolError("… is a notebook: use read_notebook / edit_notebook")` first (one line each, in front of the function, not
   inside the path the notebook tool reuses); `unified_diff` asks `notebook.diff` when the path is a notebook, which
@@ -99,6 +110,9 @@ for each and the routes). It keeps the last notebook read, by path, mtime and si
   save does. Delete also answers the deleted cell's JSON, which Undo sends back as an insert at the same place.
 - `git_view`: notebooks are left out of the one `git diff` (a pathspec exclude), and each changed notebook's diff is
   made by `notebook.diff` from `git show HEAD:path` and the file, and appended in the same form (`diff --git a/… b/…`).
+  (Built: in `notebook_routes.git_diffs`. The exclude is `:(exclude,icase)*.ipynb`; the changed notebooks come from
+  `git diff --name-status -z --no-renames`, so a renamed one shows as deleted and added, and an untracked one isn't
+  shown, as for any file. Each notebook's diff is capped at a million characters, outside the 2 MB the rest has.)
   The page needs no change. This also ends one notebook using up the 2 MB the view has.
 - `workspace_info` gains `notebook_run: {command, found}` (task 6): `found` is whether the command's first word is on
   the path codepilot gives commands (`procenv.env`).

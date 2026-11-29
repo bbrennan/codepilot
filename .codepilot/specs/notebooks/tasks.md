@@ -60,17 +60,28 @@ core; 5 and 6 stand on them and either can be left for later.
     notebook and names the tool; the explore sub-agent reads one and can't edit; the tool list and system prompt the
     same before and after a turn; a fileMatch steering doc loads when a notebook is read; a summary names the
     notebooks read); tests/e2e/test_notebook_ui.py (the step says which cells, and folds with other reads)_
-- [ ] 3. Diffs by cell (`feature/notebook-diff`)
-  - [ ] 3.1 `notebook.diff`, and every proposal diff of a notebook
+- [x] 3. Diffs by cell (`feature/notebook-diff`)
+  - [x] 3.1 `notebook.diff`, and every proposal diff of a notebook
     - Test first (unit, Playwright): by id and without; added, deleted, moved; outputs as one line; fragments; the
       Review tab and the chat card show cell headings.
     - `notebook.py` (`diff`), `tools.py` (`unified_diff` asks it), `diff.js` or `app.css` only if the heading needs it.
     - _Requirements: 3.1, 3.2, 3.3_
-  - [ ] 3.2 The Changes view
+    - _Tests: tests/test_notebook.py (a changed cell's hunks under its number and type, outputs cleared in one line;
+      outputs and the run number only said; added, deleted and moved cells, with ids and without; nothing changed is
+      no diff, and formatting alone is said once; a new and a deleted notebook; the notebook's metadata in one line;
+      a proposal's fragments by cell, headed by id; what isn't a notebook or cells as text);
+      tests/test_notebook_tools.py (each way a proposal's diff is made: waiting, applied, out of date);
+      tests/e2e/test_notebook_ui.py (Review and the chat card show the cell heading and the outputs line, no outputs;
+      fails with `unified_diff` as it was)_
+  - [x] 3.2 The Changes view
     - Test first (unit, Playwright): a changed notebook's diff by cell beside another file's; a 3 MB notebook change
       doesn't cut the other file's diff.
     - `server.py` (`git_view` wiring).
     - _Requirements: 3.4_
+    - _Tests: tests/test_notebook_routes.py (a changed notebook by cell beside another file's diff; a deleted and a
+      staged new notebook; a 3 MB notebook change takes none of the other files' room, and its diff is small; one that
+      isn't a notebook (conflict markers) is git's text); tests/e2e/test_notebook_ui.py (the working tree diff names
+      both files and heads the notebook's change with its cell; fails with `git_view` as it was)_
 - [ ] 4. codepilot changes cells safely (`feature/notebook-edit`)
   - [ ] 4.1 `splice`, `check` and `new`
     - Test first (unit): every action leaves all other bytes equal; outputs cleared for code only; ids; the check's
