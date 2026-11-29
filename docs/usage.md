@@ -590,6 +590,13 @@ A session isn't a series of one-off prompts. It remembers in four layers:
 
 Start a fresh session when you switch to an unrelated task. It's cheaper, and focus improves.
 
+**The Memory view** (the activity bar's Memory & context) shows all of this in sections you can fold: click a heading,
+or press Enter or Space on it. At first working memory, the conversation summary, workspace notes, the commands
+always allowed in this session and token usage are open; analysers, modes, skills and the always-on steering are
+folded. Each heading says how many it holds (the percentage for working memory, the rules allowed, the analysers
+found, the modes and skills, the always-on steering docs). The view remembers which you keep open, in this browser.
+Paths are shown with `~` for your home folder and wrap inside the sidebar.
+
 ## Steering
 
 Steering docs are standing instructions codepilot always follows: coding standards, how to build and test,

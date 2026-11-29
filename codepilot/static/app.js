@@ -178,8 +178,9 @@ async function init() {
   if (store("cp-no-panel") === null) ide.classList.add("no-panel"); // closed until you open it: no empty "Activity 0"
   initLayout(); // layout.js: saved pane sizes, fitted to this window
   hydrateIcons(); renderQuick(); // before the first await, so the composer doesn't change height after first paint
-  state.cfg = await api("/api/config");
-  pruneTabRecords(); // tabstate.js (loaded by now)
+  // The scripts after this one: a late one (the parser waits for it while /api/config answers) would be missing below.
+  [state.cfg] = await Promise.all([api("/api/config"), new Promise((ok) => (document.readyState === "loading" ? addEventListener("DOMContentLoaded", ok, { once: true }) : ok()))]);
+  pruneTabRecords(); // tabstate.js
   const c = state.cfg;
   showStaleBanner(c);
   $("#sbProvider").innerHTML = `${icon("server")}${c.provider === "bedrock" ? `bedrock · ${esc(c.region)}${c.profile ? " · " + esc(c.profile) : ""}` : `${esc(c.provider)} · ${esc(shortModel(c.models.main) || "no model set")}`}`;
@@ -2231,6 +2232,7 @@ async function loadSteering(quiet) {
   if (!state.sid) { state.steering = null; if (!quiet) renderSteering(); return; }
   state.steering = await api(`/api/sessions/${state.sid}/steering`).catch((err) => ({ docs: [], error: err.message }));
   if (!quiet || $(".view.on")?.dataset.view === "steering") renderSteering();
+  if ($(".view.on")?.dataset.view === "memory") renderMemory(); // memoryview.js: the always-on count
 }
 function renderSteering() {
   const el = $("#steeringView"), d = state.steering;
