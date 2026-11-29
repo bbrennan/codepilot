@@ -1,0 +1,186 @@
+# Design
+
+One module knows memories, `codepilot/memory.py`: their files, their index and their rules. It takes the home folder
+and a clock, so tests use a temporary home and a fixed time. One module holds the model's tools,
+`codepilot/memory_tools.py`. `prompts.py`, `agent.py`, `tools.py`, `context.py`, `server.py` and `app.js` get wiring
+only.
+
+The shape follows what has worked for the assistant that wrote this spec, whose own notes on this project are small
+typed files, each with a reason, behind a one-line-per-memory index: kinds, "why" and "how to apply", update instead of
+duplicate, never store what the code already records, absolute dates, and "check that a file a memory names still
+exists before relying on it".
+
+## 1. `codepilot/memory.py` (new)
+
+- **Where.** `~/.codepilot/memory/global/` for global memories (scope "everywhere", whatever their kind);
+  `~/.codepilot/memory/folders/<slug>-<digest>/` for a project, with the same slug and digest `store.notes_path` uses, so a folder keeps its memories when its notes are
+  imported. Inside each: `<name>.md`, and `.history/` and `.pending/` folders.
+- **A file.** Front matter, then the memory:
+
+  ```markdown
+  ---
+  name: diagnose-before-building
+  kind: correction
+  description: For a reported bug, confirm the cause and a design before any code
+  created: 2026-11-25
+  updated: 2026-11-25
+  used: 2026-11-29
+  session: 3f2a91c0aa11
+  ---
+  Find and confirm the root cause, and show the design, before writing a fix.
+
+  **Why:** they want the real fix, not a patch on the first symptom found.
+
+  **How to apply:** reproduce, trace what really happens, write the cause into the spec, then code.
+  ```
+
+  `kind` is one of `you`, `correction`, `fact`, `lesson`, `pointer`; the scope is the folder the file is in, and is not
+  written in it. An optional `overrides: <global name>` follows `description` in a project memory (1.4). The front
+  matter has no comments: a description may hold a `#`. The file's name is the memory's name (the `name` line is for
+  the reader): lower-case words and digits joined by `-`, at most 60 characters, so unique in its folder. A `you`
+  memory in a project folder, or a `fact` or `pointer` in `global/`, is refused (1.3). `move(name, scope)` moves a
+  file between the two, with history, and refuses a name already taken there. A file that can't be used (not UTF-8, no
+  front matter, a bad name or kind, the wrong scope, no description, empty, or holding a secret) is listed in the
+  Memory view with the reason, and never given to the model.
+- `Memories(home, root, folders=(), clock=datetime.now)`: one object per session view, so tests pass a temporary home
+  and a fixed clock. `root` is the session's main folder; a session with added folders keeps one project scope, its
+  main folder's (`folders` are used only to check the paths a memory names). Without a folder only `global/` exists.
+- `list() -> list[Memory]` (global first; a file that can't be used carries `error`), `get(name, scope=None)` (the
+  project's wins), `save(memory, *, updates="") -> Change`, `forget(name) -> Change`, `move(name, to) -> Change`,
+  `undo(change) -> Change`. Saving over an existing name is an update too (3.5), and keeps `created`. Every change
+  first copies each file it touches into its folder's `.history/` with the time in its name; a `Change` lists those
+  (file, copy) pairs, relative to `~/.codepilot/memory/`, and `undo` puts each back byte for byte (4.5), keeping what is
+  there first. `undo` refuses a change naming any file that isn't a memory or a history copy, since the page sends
+  changes back. Writes go to a temporary file and are renamed into place.
+- `check(memory)`: the name, kind, scope rule, a one-line description, why and how for a correction or lesson (1.1),
+  `diagnostics.SECRET_PATTERNS` (the email pattern included) on every field, and the size limit (2,000 characters for
+  the text with its why and how). Raises `MemoryRefused` naming what matched, cut to four characters (1.7). The
+  patterns refuse `token: x` or `secret: x` written as an assignment, but not words such as "token budget",
+  "max_tokens" or "API keys live in .env". A hand-edited file holding a secret is listed with that reason and never
+  given to the model.
+- `stale(memory, folders) -> list[str]`: the text in backticks that looks like a path (has a `/`, a known source or
+  document suffix, or is a dotfile such as `.env`; not a glob, a URL or anything with spaces) and exists in none of the
+  session's folders (5.1). `~` paths and absolute paths are checked where they point. `os.path.join` and `make test`
+  are not paths.
+- `given(budget) -> Given`: the text for the system prompt (2.1): memories about you and corrections in full (global
+  first, then the project's), then an index of the rest, one line each with its name, kind, scope, date and
+  description. Where a project memory and a global one share a name, or the project one says it `overrides` a global
+  one, only the project's is given and the global one is named as overridden (1.4). "(may be out of date)" where
+  `stale` finds something. Most recently used first; what passes `budget` is left out and counted (2.4). The budget is
+  3,000 tokens, counted as `context.py` estimates a request before a reply calibrates it (a third of a token per
+  character).
+- `mark_used(name)`: sets `used` to today by changing only that line, with no history (5.4).
+- `import_notes(notes_path)`: each line of the folder's notes file (`store.notes_path`) becomes a `fact` with a name
+  made from its first six words (`name_from`, `free_name` for a clash), and the notes file is renamed to
+  `<name>.imported.md` (`.imported-2.md` and so on if that is taken) (1.6). Headings, blank lines and lines already kept
+  as a fact are skipped; a line holding a secret is skipped and reported by its line number, and stays in the renamed
+  file. It runs whenever the notes file exists, so notes written again later are imported next time rather than lost.
+- `store.folder_key(repo)`: the slug and digest, now shared by `notes_path` and the project folder.
+- `settings(home)` and `set_settings(home, ...)`: `~/.codepilot/memory/settings.json`, `{"mode": "on" | "ask" |
+  "off", "tidied": "<date>", "since_tidy": n}`. On is the default when the file doesn't exist or can't be read, and a
+  bad value falls back to its default. Each new memory (not an update) adds one to `since_tidy`.
+
+## 2. `codepilot/memory_tools.py` (new): the model's tools
+
+- `remember(kind, name, description, text, scope, why="", how="", updates="", overrides="")` replaces today's
+  one-argument `remember`. `scope` is `everywhere` or `project`; the description tells the model the rule in 1.3. It
+  checks (1.5), then saves, or with `updates` changes that memory (3.5). With the setting **Ask first**, it writes the
+  memory to `.pending/` and answers "Waiting for the user to keep it". With **Off** the tool isn't offered.
+- `read_memory(name)`: the whole memory, and its `used` date set to today (5.4). Read-only, so the `explore` sub-agent
+  and every mode get it.
+- `forget(name, reason)`: forgets, with Undo.
+- Each call adds a `memory` event to the turn: `{action: "saved" | "updated" | "forgotten" | "pending" | "read",
+  memory, change}`, which the page shows (4.1, 2.5).
+- `tools.py` wiring: today's `remember` entry is replaced by the three `Tool` entries. `context.NEVER_CLEAR` gets
+  `read_memory`.
+
+## 3. What the model is told
+
+- `prompts.build_system` takes `memories` (the `Given` text) where it takes `notes` today, in the same dynamic block
+  position after the cache point. `agent._system` passes `memory.given(...)`. The session's system prompt is already
+  frozen in `context_state["system"]` and rebuilt only at a boundary (`_session_system`), so 2.3 holds with no new
+  code, and memory changes are deliberately **not** in its key.
+- The static prompt's `remember` line becomes a short rule block (3.1, 3.5, 3.6, 5.3): save a correction at once; read
+  a memory before acting on it; update rather than duplicate; ask the user when a new memory contradicts one; never
+  save task-only instructions, what code or git records, or what steering says; never secrets. The static prompt
+  changes once, with this spec, and stays byte-identical within a session.
+- `agent._turn_context`: the memories saved, changed or forgotten since the prompt was frozen, one line each (2.3),
+  read from the change log in `context_state`.
+- **Moments (3.2)** are a sentence added to the result of the tool that marks one, so they cost no extra model call:
+  `update_task` to done, `verify_changes` passing after a failure in the same session, `run_tests` passing after it
+  failed in the same turn, a spec run's last task, and `run_command` succeeding after a failure of the same program in
+  the same turn. The sentence: "If this taught something that will matter in later sessions, save it with remember;
+  otherwise carry on." At most once per turn. The rules live in `codepilot/memory_moments.py` (new, pure: given what
+  happened, which sentence, if any); the tools call it in one line each.
+- **Reflect (3.3)**: `/reflect` is a slash command, sent as a user turn with a fixed request. The Memory view's button
+  sends the same.
+- **Compaction (3.4)**: `context.summarize` asks the summary for a last section, "Worth remembering", of at most three
+  candidates in the `remember` tool's fields. They are parsed out of the summary (never kept in it) and written to
+  `.pending/`, whatever the setting: they were picked without the conversation going on, so you choose. Handoff gets
+  them through the same summary.
+
+## 4. Server wiring (`server.py`)
+
+- `GET /api/sessions/{sid}/memory` → `{mode, memories: [...], pending: [...], left_out, tidy_due}`: the global
+  memories and the session's main folder's.
+- `POST /api/sessions/{sid}/memory` `{action: "add" | "edit" | "move" | "forget" | "undo" | "keep" | "discard" | "promote",
+  ...}` → the change and the new list. Promote proposes the steering doc through the code `propose_edit` uses, as a
+  new file, with `source="user"`, so it is reviewed like any change; the memory is forgotten when that proposal is
+  applied (6.1). For a global memory the doc goes to `~/.codepilot/steering/` through the global steering endpoint
+  the Steering view already uses (6.2).
+- `PUT /api/memory/settings` `{mode}`.
+- `POST /api/sessions/{sid}/memory/tidy` starts a turn with a fixed request. During a tidy turn every `remember` and
+  `forget` goes to `.pending/` whatever the setting, so the list is reviewed one by one (5.2).
+- The same request checks as the other endpoints that write. The `notes` endpoint stays, for the import.
+
+## 5. The page
+
+- `static/memories.js` (new): the chat line for each `memory` event (4.1) with Show, Edit, Forget and Undo; Keep and
+  Discard for a pending one; the "memories read" chip (2.5). Show opens the memory in a tab, Edit in the editor, as a
+  global steering doc does today (`openGlobalSteering` is the pattern: the file is outside the workspace).
+- `static/memoryview.js`: the "Workspace notes" section becomes "Memories", drawn by `memories.js`: the mode switch
+  (On, Ask first, Off), search, **Everywhere**, then **This project**, each by kind with counts, each with its date and "may be out
+  of date"; Add memory, Reflect on this session, Tidy (with "due" when 2.4 or 5.2 says so). First-use folding as for
+  notes.
+- Keyboard: the list is rows like any other (add its selectors to `a11y.js`'s `A11Y_BUTTONS`).
+
+## Decisions
+
+- **Kept at once, always shown, with Undo (On by default).** Asking each time is another approval prompt, which the
+  owner has said they are tired of. Ask first and Off are there for when that's wrong.
+- **Files, not database rows.** You can read, edit and back them up, and codepilot reads them as they are.
+- **In `~/.codepilot`, not the project.** They are personal, and the repo may be public. Promote is the way in.
+- **Two scopes, one rule for choosing.** Global memory holds you and the lessons that hold in any project; project
+  memory holds this code. Facts and pointers are always the project's. The project wins where they disagree. codepilot
+  chooses and shows its choice, and one click moves a memory, so a wrong choice costs nothing.
+- **Corrections in full, the rest by index.** Corrections are what stop a mistake repeating; facts and lessons are
+  read when the task touches them.
+- **No embeddings.** An index the model reads, and `recall` for the conversations themselves.
+- **Moments are a sentence in a tool result, not a model call.** Learning costs nothing when there's nothing to learn.
+- **Nothing is deleted without you.** Tidy proposes; stale and unused memories are marked, not removed.
+- **Compaction suggests, you choose.** Its candidates always wait for Keep or Discard.
+
+## Risks to measure while building
+
+- Over-saving: with the scripted model this can't be measured. Write a manual check into the PR of task 4: one real
+  session of an hour on this repo with Bedrock, and the memories it kept, each judged useful or not. If more than half
+  are not, stop and ask before tuning the rule block.
+- The prompt's size: `given` at 50, 200 and 500 memories, in tokens and in the time to build it.
+
+## Tests
+
+- `tests/test_memory.py` (new): read and write each kind in each scope; the kinds a scope refuses; `move` with
+  history; a project memory overriding a global one; names; a bad file listed with its reason; `save` over an
+  existing one keeps history, `undo` is exact; `forget` and `undo`; secrets and emails refused with what matched;
+  `stale` with paths in the main and an added folder; `given` puts you and corrections first, the index after, most
+  recently used first, cuts at the budget and counts the rest; `import_notes` once only; settings with no file.
+- `tests/test_memory_tools.py` (new): each tool through `execute`; `updates`; Ask first writes pending; Off offers no
+  tool; events; `read_memory` sets `used`; `explore` gets `read_memory` only; the system prompt and the tool list are
+  byte-identical before and after a turn that saves; the next turn context names the change; each moment's sentence
+  once per turn, and none without a moment; compaction's candidates parsed out of the summary into pending.
+- `tests/test_server.py`: the endpoints; promote proposes a steering doc and forgets the memory when it is applied;
+  a tidy turn's changes are all pending.
+- `tests/e2e/test_memory_ui.py` (new): the chat line with its scope, and Show, Edit, Move, Forget, Undo; a global
+  memory seen from a second folder and a project one not; Keep and Discard; the mode switch;
+  the Memory view's list, search, Add, stale mark and Tidy "due"; the "memories read" chip; keyboard and the audit;
+  the sidebar at 200px.

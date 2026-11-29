@@ -599,11 +599,16 @@ class Store:
 
     # -- per-repo notes (memory that outlives a session) ---------------------------------------
 
-    def notes_path(self, repo: str) -> Path:
+    @staticmethod
+    def folder_key(repo: str) -> str:
+        """A folder's name in codepilot's home: its notes file, and its memories' folder (memory.py)."""
         resolved = str(Path(repo).expanduser().resolve())
         slug = re.sub(r"[^A-Za-z0-9_.-]+", "-", Path(resolved).name)[:40]
         digest = hashlib.sha1(resolved.encode()).hexdigest()[:8]
-        return self.home / "notes" / f"{slug}-{digest}.md"
+        return f"{slug}-{digest}"
+
+    def notes_path(self, repo: str) -> Path:
+        return self.home / "notes" / f"{self.folder_key(repo)}.md"
 
     def read_notes(self, repo: str) -> str:
         path = self.notes_path(repo)

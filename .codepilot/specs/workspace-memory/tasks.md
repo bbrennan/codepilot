@@ -1,0 +1,56 @@
+# Tasks
+
+One branch and PR per numbered task, in this order, each merged before the next starts. After the `notebooks` spec.
+
+- [x] 1. Memories as files (`feature/memory-store`)
+  - Test first (unit): each kind read and written in each scope; the kinds a scope refuses; move; a project memory
+    overriding a global one; names; a bad file; history and exact undo; forget and undo;
+    secrets refused; stale paths; `given` order and budget; notes imported once; settings.
+  - `codepilot/memory.py` (new), `store.py` (`folder_key`, shared with `notes_path`); `docs/architecture.md`.
+  - _Requirements: 1.1, 1.2, 1.3, 1.4, 1.5, 1.6, 1.7, 2.4, 4.5, 4.6, 5.1_
+  - _Tests: tests/test_memory.py (each of the five kinds written and read back in each scope it may have, the file
+    exactly as written; the project folder named as the notes file is; `you` refused in a project, `fact` and
+    `pointer` everywhere; why and how needed for a correction or lesson; unknown kind or scope, an empty or two-line
+    description, empty text; no folder, only global; ten bad names and one of 60; a name from a text and a free one;
+    saving over a name updates it, keeps `created` and history; `updates` renames, refuses a missing memory and a
+    taken name; Undo byte for byte after a hand edit with CRLF and a dash, after a rename, of a new memory; forget and
+    Undo; a change through JSON and back; Undo refused when its copy is gone; two changes in one instant; no temporary
+    file left; move with history and Undo, refused for a kind or a taken name; a hand-edited file read as it is; six
+    bad files listed with their reasons and never given; the file name is the name; other files ignored; six secrets
+    and emails refused saying what, in every field, never repeated whole; seven ordinary phrases ("token budget",
+    `max_tokens=4096`, "API keys live in .env") kept; 2,000 characters with why and how; stale paths in the main and
+    an added folder, not a command, a dotted name, a URL, a glob or a placeholder; `~` paths and dotfiles; `given`:
+    about you and corrections in full, global first, then the index; empty; most recently used first; `mark_used`
+    changes one line with no history; a project memory overriding a global one by name and by `overrides`, which must
+    name a global one; stale marks; the cut at the budget keeps the newest and counts the rest; 3,000 tokens by
+    default; notes imported once, renamed and kept, again after they are written again, a secret's line skipped by its
+    number, a long line kept whole, no file; settings without a file, saved, a bad file or value; new memories counted
+    for Tidy)_
+- [ ] 2. What codepilot is given, and its three tools (`feature/memory-prompt`)
+  - Test first (unit): the system block in place of notes; frozen for the session; the next turn context names a
+    change; `remember` with `updates`, `read_memory`, `forget`; Off offers no tool; events; the system prompt and tool
+    list byte-identical within a session; `explore` gets `read_memory` only.
+  - `codepilot/memory_tools.py` (new), `prompts.py` (the rule block, the memories block), `agent.py` (`_system`,
+    `_turn_context`: wiring), `tools.py` (the three entries), `context.py` (`NEVER_CLEAR`); `docs/usage.md` (Memory).
+  - _Requirements: 1.3, 1.8, 2.1, 2.2, 2.3, 3.1, 3.5, 3.6, 4.4, 5.3_
+- [ ] 3. Every memory in the chat and in the Memory view (`feature/memory-view`)
+  - Test first (unit, Playwright): the chat line with its scope, and Show, Edit, Move, Forget, Undo; a global memory
+    seen from a second folder; the "memories read" chip; Ask first's
+    Keep and Discard; the mode switch; the Memory view's list, search, Add memory, stale marks; keyboard and the
+    audit; the sidebar at 200px.
+  - `static/memories.js` (new), `memoryview.js` (the notes section replaced), `server.py` (the endpoints),
+    `index.html`, `a11y.js`, `app.css`; `docs/usage.md`, `docs/configuration.md` (the settings file).
+  - _Requirements: 1.3, 1.8, 2.5, 4.1, 4.2, 4.3, 4.4, 4.5_
+- [ ] 4. Learning at the moments that teach (`feature/memory-moments`)
+  - Test first (unit, Playwright): each moment's sentence, once per turn; none without one; `/reflect` and the button;
+    compaction's candidates parsed into pending and shown with Keep and Discard; handoff the same. The manual check
+    of one real session, written into the PR.
+  - `codepilot/memory_moments.py` (new), `tools.py` (one line in each of the five tools), `context.py` (the summary's
+    last section), `agent.py` (the slash command: wiring), `memories.js`; `docs/usage.md`.
+  - _Requirements: 3.2, 3.3, 3.4_
+- [ ] 5. Tidy and Promote (`feature/memory-tidy`)
+  - Test first (unit, Playwright): Tidy due at the budget and after 30 saves; a tidy turn's changes all wait; accepted
+    one by one; unused for 90 days shown; Promote proposes a steering doc, the memory goes when it is applied, Undo;
+    a global memory promotes to the global steering folder.
+  - `memory.py`, `server.py` (wiring), `memories.js`; `docs/usage.md`, `docs/steering.md`.
+  - _Requirements: 5.2, 5.4, 6.1, 6.2_
