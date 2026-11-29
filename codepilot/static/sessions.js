@@ -66,7 +66,8 @@ function renderSwitcher() {
   $("#sessPopList").innerHTML = opt(NEW, "sess-new", `${icon("plus")}<span class="t">New session</span>`)
     + (sw.hits.map((s) => opt(s.id, `sess-opt${s.id === state.sid ? " on" : ""}`,
         `${sessionBusy(s) ? '<span class="spinner"></span>' : icon("history")}<span class="t">${esc(sessionTitle(s))}</span>
-        <span class="dir">${esc(s.repo ? base(s.repo) : "no folder")}</span><span class="age">${ago(s.updated)}</span>`)).join("")
+        <span class="dir">${esc(s.repo ? base(s.repo) : "no folder")}</span><span class="age">${ago(s.updated)}</span>
+        <button class="icon-btn sm sess-del" data-sess-del="${s.id}" tabindex="-1" title="Delete session" aria-label="Delete ${esc(sessionTitle(s))}">${icon("trash")}</button>`)).join("")
       || '<div class="hint sess-none">No sessions match.</div>');
   $("#sessSearch").setAttribute("aria-activedescendant", `sess-opt-${sw.sel}`);
   $("#sessPopList .hi")?.scrollIntoView({ block: "nearest" });
@@ -89,7 +90,30 @@ $("#sessSearch").addEventListener("keydown", (e) => {
   else if (e.key === "Escape") { e.stopPropagation(); closeSwitcher(); $("#chatTitleBtn").focus(); }
 });
 $("#sessPopList").addEventListener("click", (e) => {
+  const del = e.target.closest("[data-sess-del]");
+  if (del) { e.stopPropagation(); deleteSession(del.dataset.sessDel); return; } // (and not open it on the way)
   if (e.target.closest(".sess-new")) return pickSession(NEW);
   const o = e.target.closest(".sess-opt"); if (o) pickSession(o.dataset.id);
 });
 document.addEventListener("mousedown", (e) => { if (!e.target.closest("#sessPop, #chatTitleBtn")) closeSwitcher(); });
+
+// ---------------------------------------------------------------- deleting one
+// From wherever you look for it: the Sessions view's trash button (on hover), a switcher row's, a row's right-click
+// menu, and ⌘P for the session you're in. It asks first; deleting the one you're in leaves the chat empty.
+async function deleteSession(sid) {
+  if (!sid || !confirm("Delete this session and its history?")) return false;
+  await api(`/api/sessions/${sid}`, { method: "DELETE" });
+  if (sid === state.sid) { state.sid = null; store("cp-session", ""); renderChatEmpty(); resetPlan(); } // (its Progress too)
+  await loadSessions(); // (the sidebar, and the switcher if it's open)
+  return true;
+}
+$("#sessionList").addEventListener("contextmenu", (e) => {
+  const row = e.target.closest(".session"); if (!row) return;
+  e.preventDefault();
+  showMenu(e.clientX, e.clientY, [
+    { label: "Open", icon: "chat", run: () => openSession(row.dataset.id) },
+    { label: "Delete session", icon: "trash", run: () => deleteSession(row.dataset.id) },
+  ]);
+});
+registerCommand({ id: "session.delete", title: "Delete this session", icon: "trash", when: () => !!state.sid,
+  run: () => deleteSession(state.sid) }); // palette.js

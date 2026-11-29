@@ -97,6 +97,11 @@ history. To go back to one:
 - or open **Sessions** in the sidebar (what codepilot shows the first time): sessions grouped by folder, the folder you
   used last first, with a search box.
 
+**Deleting a session** (its conversation and history; its files are untouched) asks first, wherever you do it: the
+trash button on a session in the chat title's list (on the row under the mouse or the keys) or in **Sessions** (on
+hover), **Delete session** in a session's right-click menu in **Sessions**, or ⇧⌘P **Delete this session** for the one
+you're in.
+
 When a folder opens, codepilot reads:
 - its steering: `.codepilot/steering/`, your global `~/.codepilot/steering/`, and other tools' files
   (`AGENTS.md`, `CLAUDE.md`, `.kiro/steering/`, `.cursor/rules/`, Copilot instructions). See
