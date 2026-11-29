@@ -274,6 +274,23 @@ def test_a_file_tab_keeps_its_place_when_you_come_back_to_it(page, server, sessi
     assert abs(editor_top_line(page) - 80) <= 1  # and the editor
 
 
+def test_a_scroll_whose_event_comes_after_the_tab_is_switched_doesnt_lose_the_place(page, server, session):
+    # A scroll's event comes a frame later. Switch tabs within that frame (a slow machine makes it likely) and it arrives
+    # at the removed view, whose scrollTop is 0: the tab went back to line 1. Here the scroll stays inside line 131, so
+    # the place to come back to is 131 whether or not that last event is counted.
+    open_long_file(page, server)
+    page.evaluate("openFile('agent/core.py')")
+    page.locator("#editorTabs [data-tab='file:long.py']").click()
+    page.locator("#editor code", has_text="value_300").wait_for()
+    scroll_to_line(page, "#edScroll", 131)
+    page.evaluate("""() => { document.querySelector('#edScroll').scrollTop += 5;
+      document.querySelector("#editorTabs [data-tab='file:agent/core.py']").click(); }""")
+    page.locator("#editor code", has_text="a - b").wait_for()
+    page.locator("#editorTabs [data-tab='file:long.py']").click()
+    page.locator("#editor code", has_text="value_300").wait_for()
+    assert page.evaluate(TOP_LINE, "#edScroll") == 131
+
+
 # Whether the active tab is wholly inside the tab strip's box (not scrolled past either edge).
 ACTIVE_TAB_SHOWN = """() => {
   const strip = document.querySelector('#editorTabs').getBoundingClientRect();
