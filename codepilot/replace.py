@@ -18,7 +18,7 @@ from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import folders
+from . import folders, notebook
 from .store import Proposal, Store
 from .tools import ToolContext, iter_files
 
@@ -262,7 +262,7 @@ def plan(ctx: ToolContext, q: Query, replacement: str, glob: str = "", unsaved: 
     """One change per file with matches, in the files the search looks in (scan). A file is skipped, and named with
     the reason, when it holds a match but can't be changed safely here: a link out of the session's folders (never
     read), over 1 MB, binary, not UTF-8 (writing it back would corrupt it), open with unsaved edits (the search and
-    the change read the disk, not the editor), or a link to a file that is changed under its own name."""
+    the change read the disk, not the editor), a link to a file that is changed under its own name, or a notebook."""
     pattern = matcher(q)
     expand = template(q, pattern, replacement)
     quick, unsaved = prefilter(q), set(unsaved)
@@ -300,6 +300,9 @@ def plan(ctx: ToolContext, q: Query, replacement: str, glob: str = "", unsaved: 
             continue
         after, count = replaced(text, pattern, expand)
         if not count:
+            continue
+        if notebook.is_notebook(shown):  # its text is JSON: replacing in it would change outputs and break quoting
+            out.skipped.append({"path": shown, "why": "a notebook: change its cells in the notebook"})
             continue
         if shown in unsaved:
             out.skipped.append({"path": shown, "why": "has unsaved edits in the editor"})

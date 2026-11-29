@@ -691,16 +691,24 @@ def splice(text: str, edit: dict) -> tuple[str, str]:
                 inner = indent + unit
                 listed = "[\n" + ",\n".join(inner + _dumps(c, nb, inner, sort=True) for c in made) + "\n" + indent + "]"
             return _piece(text, key, s1, _endings(text[key:s0] + listed, text), [], 0, 0)
+        # The piece takes in what's on the far side of the gap too (the next cell, the list's "]", or its "[" before the
+        # first cell), so it's never the same text as a replace or a delete's piece: a newer change with the same old
+        # text replaces a waiting one (tools.propose_edit), and these are different changes.
         after = str(edit.get("after", "") or "").strip()
         anchor = cell_at(nb, after) if after else nb.cells[0]
-        a, b = anchor.span
-        indent = _indent_at(text, a)
+        indent = _indent_at(text, anchor.span[0])
         unit, comma = _style(nb)[0], _style(nb)[1]
         sep = comma.rstrip() + ("\n" + indent if unit is not None else " " if comma.endswith(" ") else "")
         written = sep.join(_dumps(c, nb, indent, sort=True) for c in made)
-        here = text[a:b]
-        new = here + sep + written if after else written + sep + here
-        return _piece(text, a, b, _endings(new, text), nb.cells, anchor.index, anchor.index)
+        if not after:  # from the list's "[" to the end of the first cell
+            a, gap, b = nb.cells_span[0], anchor.span[0], anchor.span[1]
+            new = text[a:gap] + written + sep + text[gap:b]
+            return _piece(text, a, b, _endings(new, text), nb.cells, 0, 0)
+        nxt = nb.cells[anchor.index + 1] if anchor.index + 1 < len(nb.cells) else None
+        a, gap = anchor.span
+        b = nxt.span[1] if nxt else nb.cells_span[1]  # to the end of the next cell, or past the list's "]"
+        new = text[a:gap] + sep + written + text[gap:b]
+        return _piece(text, a, b, _endings(new, text), nb.cells, anchor.index, nxt.index if nxt else anchor.index)
     if action == "delete":
         c = cell_at(nb, edit.get("cell", ""))
         if len(nb.cells) == 1:  # the only cell: the list is left empty, as Jupyter writes one

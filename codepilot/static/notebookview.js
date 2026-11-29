@@ -26,6 +26,12 @@ async function fetchNotebook(path) {
 async function openNotebook(path, cell, view) {
   if (!state.sid || !state.workspace) return toast("Open a folder first.", true);
   const id = "file:" + path, existing = state.tabs.find((t) => t.id === id);
+  if (cell != null && !/^\d+$/.test(String(cell))) { // a cell's id (a change out of date names its cell so): its number
+    const n = (existing?.nb ?? (await api(`/api/sessions/${state.sid}/notebook?path=${encodeURIComponent(path)}`).catch(() => null)))
+      ?.cells?.find((c) => c.id === String(cell))?.n;
+    cell = n || null;
+  }
+  cell = cell ? +cell : null;
   const at = cell ? { topCell: cell, topId: null, topOffset: 0, cell, cellSel: { a: cell, b: cell } } : {};
   if (existing?.nb && existing.content != null) {
     Object.assign(existing, at, view ? { view } : {});
@@ -66,6 +72,9 @@ function notebookBar(tab) {
 // ---- the tab
 function renderNotebookTab(tab) {
   const nb = tab.nb, ed = $("#editor");
+  // A change was applied while this tab wasn't the one shown (app.js reloadOpenFiles marks it): drawn as it was, then
+  // again once the notebook is read, at the same place.
+  if (tab.content == null) reloadNotebook(tab);
   if (tab.view === "json") { // (only for a notebook whose text is too large for the text view)
     ed.innerHTML = notebookBar(tab) + `<div class="ed-scroll nb-note" id="edScroll"><p>This notebook is too large to show as text (over 2 MB). The Notebook view shows its cells.</p></div>`;
   } else if (nb.error) {
@@ -206,4 +215,11 @@ function notebookRef() {
   const tab = activeFileTab();
   if (!tab?.nb || tab.view === "json" || !$("#nbCells") || !tab.cellSel || tab.global || tab.readonly) return null;
   return { path: tab.path, lines: nbRange(tab) };
+}
+
+// The cell a change is to, from its diff's first heading ("cell 4 · code", or "cell 3f2a91c0 · code" once out of date):
+// Open file on a change to a notebook opens it there. Nothing for any other file.
+function changeCell(p) {
+  if (!isNotebook(p?.path)) return undefined;
+  return /^@@ [^@]*@@ cell (\S+) ·/m.exec(p.diff || "")?.[1];
 }

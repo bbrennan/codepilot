@@ -239,6 +239,17 @@ cell its run number (`[7]`, or `[ ]` if it hasn't run). The bar says how many ce
   range, or by id) and for their outputs whole, with the images themselves, so it can look at a chart. A notebook too
   long to read at once is read as far as it fits, with the rest listed one line per cell for it to ask for. Its plain
   file tool refuses a notebook and points it at the notebook tool.
+- **codepilot changes cells as changes you review.** It replaces a cell's source, inserts cells (after a cell, or
+  at the top), or deletes a cell, and each change waits in Review like any other: Apply, Reject, Undo, auto-apply,
+  Verify and undoing a turn work as they do for a file. Only the cells it names change: every other cell, the
+  notebook's metadata, its key order, indentation, line endings and final newline stay byte for byte as they were.
+  Changing a code cell's source clears its outputs and run number, and the change says so before you apply it
+  ("outputs: 3, cleared"). A change that would leave the notebook broken isn't proposed. Inserting into a notebook
+  that doesn't exist proposes a new one, as Jupyter would write it. A change goes out of date when its cell changes
+  (you, Jupyter or git). An applied change shows in the open notebook at once, where you were, and **Open file** on
+  a change opens the notebook at its cell. Its plain edit tool refuses a notebook, and **Preview replace** (Search)
+  leaves notebooks out and names them with the other files it skipped. Wherever a mode stops codepilot proposing
+  changes (Ask, Plan, Bug-hunt, Review, and a mode of yours that blocks `propose_edit`), it can't change cells either.
 - **Changes to a notebook are shown by cell**, in Review, in a change's card in the chat and in the Changes view: each
   changed cell under a heading with its number and type (`cell 4 · code`), its source lines added and removed. A cell
   added, deleted or moved is shown as that. Outputs are never shown in a diff: a changed output is one line

@@ -427,3 +427,23 @@ def test_a_notebook_on_one_line_stays_on_one_line():
     after = applied(text, notebook.splice(text, {"action": "insert", "after": "c2",
                                                  "cells": [{"cell_type": "markdown", "source": "z"}]}))
     assert '{"cell_type":"markdown","id":' in after  # (the file's own separators: no spaces)
+
+
+def test_no_two_kinds_of_edit_of_one_cell_have_the_same_piece():
+    # A waiting change is replaced by a newer one with the same old text (tools.propose_edit): an insert after a cell
+    # and an edit or a delete of that cell, or of its neighbour, must not look like versions of one change.
+    text = nb_text(SAMPLE)
+    for cid in ("m1", "c2", "c4"):
+        pieces = {
+            "replace": notebook.splice(text, {"action": "replace", "cell": cid, "source": "z"})[0],
+            "delete": notebook.splice(text, {"action": "delete", "cell": cid})[0],
+            "insert after": notebook.splice(text, {"action": "insert", "after": cid,
+                                                   "cells": [{"cell_type": "code", "source": "n"}]})[0],
+        }
+        nxt = {"m1": "c1", "c2": "c3", "c4": None}[cid]
+        if nxt:
+            pieces["replace next"] = notebook.splice(text, {"action": "replace", "cell": nxt, "source": "z"})[0]
+            pieces["delete next"] = notebook.splice(text, {"action": "delete", "cell": nxt})[0]
+        pieces["insert at top"] = notebook.splice(text, {"action": "insert", "after": "",
+                                                         "cells": [{"cell_type": "code", "source": "n"}]})[0]
+        assert len(set(pieces.values())) == len(pieces), cid

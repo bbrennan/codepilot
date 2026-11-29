@@ -24,6 +24,8 @@ const STEP_TEXT = {
   read_trace: (i) => ["Read the trace", i.path],
   write_scratch: (i) => ["Wrote a scratch file", i.name],
   propose_edit: (i) => [i.old_text === "" ? "Proposed a new file" : "Proposed a change to", i.path],
+  edit_notebook: (i) => i.action === "insert" ? ["Proposed new cells in", i.path]
+    : [i.action === "delete" ? "Proposed deleting" : "Proposed a change to", `${i.path} cell ${i.cell}`],
   update_plan: (i) => Array.isArray(i.items)
     ? ["Updated the plan", `${i.items.filter((x) => x.status === "done").length} of ${i.items.length} done`]
     : ["Updated the plan", ""],
@@ -99,7 +101,7 @@ function deniedResult(el, ev) {
 // it; so whichever comes second makes the swap. Anything the result adds after its first line (what the checks found
 // after an auto-apply, a package that doesn't exist) moves into the change row. A step that failed stays, error and all.
 function changeStepDone(el, ev) {
-  const m = ev.name === "propose_edit" && !ev.is_error && /^(?:Proposed|Applied) change #(\d+)[^\n]*\n?([\s\S]*)/.exec(ev.output);
+  const m = ["propose_edit", "edit_notebook"].includes(ev.name) && !ev.is_error && /^(?:Proposed|Applied) change #(\d+)[^\n]*\n?([\s\S]*)/.exec(ev.output);
   if (!m) return;
   el.dataset.change = m[1]; el.dataset.note = readerNote(m[2]);
   foldChangeStep(m[1]);

@@ -89,7 +89,7 @@ function hydrateIcons(root = document) {
   }
 }
 const TOOL_ICONS = { read_file: "eye", read_notebook: "eye", list_files: "files", search_code: "search", git: "branch", run_tests: "beaker", run_command: "terminal",
-  propose_edit: "edit", explore: "sparkle", update_plan: "list", open_workspace: "folderOpen", list_traces: "pulse", trace_outline: "pulse",
+  propose_edit: "edit", edit_notebook: "edit", explore: "sparkle", update_plan: "list", open_workspace: "folderOpen", list_traces: "pulse", trace_outline: "pulse",
   search_traces: "pulse", read_trace: "pulse", load_skill: "brain", remember: "brain", cloudwatch_logs: "server",
   write_spec: "list", update_task: "list" }; // spec steps: the Specs view's icon
 const EXT_COLORS = { py: "var(--syn-fn)", js: "var(--syn-type)", ts: "var(--syn-fn)", tsx: "var(--syn-fn)", jsx: "var(--syn-type)", json: "var(--syn-num)",
@@ -888,7 +888,7 @@ function renderDiffTab(tab) {
       ${propActions(p)}
       <button class="btn ghost" id="dOpen">${icon("file")}Open file</button></div>
     <div class="ed-scroll">${diffHtml(p.diff)}</div>`;
-  $("#dOpen").onclick = () => openFile(p.path);
+  $("#dOpen").onclick = () => openFile(p.path, changeCell(p)); // (notebookview.js: a notebook opens at the change's cell)
 }
 // ---------------------------------------------------------------- review: the bar above the composer and the Review tab
 function renderReviewBar() {
@@ -1006,7 +1006,7 @@ function renderReviewTab(tab) {
   bindReceipt($("#editor"));
   $(".rv-item.on").scrollIntoView({ block: "nearest" }); // (a redraw starts the list at the top: j and k keep it in view)
   $(".rv-list").onclick = (e) => { const it = e.target.closest("[data-rv]"); if (it) { tab.sel = +it.dataset.rv; renderReviewTab(tab); } };
-  $("#rvOpen").onclick = () => openFile(p.path);
+  $("#rvOpen").onclick = () => openFile(p.path, changeCell(p)); // (notebookview.js)
   $("#rvApplyAll") && ($("#rvApplyAll").onclick = () => bulkProposals("apply"));
   const ask = () => { const t = $("#rvAsk").value.trim(); if (!t) return; setInput(`About change #${p.id} to ${p.path}: ${t}`); send(); };
   $("#rvAskBtn").onclick = ask;
