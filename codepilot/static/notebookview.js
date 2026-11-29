@@ -62,6 +62,7 @@ async function reloadNotebook(tab, seen) {
   if (tab.editing) tab.draft = got.content; // (the JSON editor: checkDisk reloads only a tab with no unsaved edits)
   if (tab.ed) tab.ed.setText(got.content);
   else if (state.active === tab.id) renderEditor();
+  nbRunDone(tab); // notebookrun.js: after Run all, how it went
   return true;
 }
 
@@ -81,7 +82,7 @@ function notebookBar(tab) {
   return `<div class="ed-bar"><span class="crumbs">${parts.slice(0, -1).map(esc).join(" › ")}${parts.length > 1 ? " › " : ""}<b>${esc(parts.at(-1))}</b></span>
       <span class="spacer"></span><span class="muted ed-count">${what}</span>
       ${notebookSwitch(tab.view === "json" ? "json" : "notebook")}
-      ${nb.error || tab.view === "json" ? "" : `<button class="btn" id="nbClearAll" title="Clear every cell's outputs and run number">${icon("x")}${lbl("Clear all outputs")}</button>`}
+      ${nb.error || tab.view === "json" ? "" : `<button class="btn" id="nbRunAll" title="Run the whole notebook with your Jupyter, in a terminal">${icon("play")}${lbl("Run all")}</button><button class="btn" id="nbClearAll" title="Clear every cell's outputs and run number">${icon("x")}${lbl("Clear all outputs")}</button>`}
       <button class="btn" id="fAdd" title="Reference in chat">${icon("at")}${lbl("Add to chat")}</button>
       <button class="btn ghost" id="fReload" title="Reload from disk" aria-label="Reload from disk">${icon("refresh")}</button></div>`;
 }
@@ -154,7 +155,7 @@ function nbOutputHtml(tab, c, o, i) {
   const cut = o.cut ? `<div class="nb-cut muted">The first ${fmtBytes(o.text.length)} of this output are shown here.</div>` : "";
   let inner;
   if (o.kind === "text") inner = `<pre class="nb-text${o.stream === "stderr" ? " err" : ""}">${esc(o.text)}</pre>`;
-  else if (o.kind === "error") inner = `<pre class="nb-error"><b>${esc(o.ename)}</b>${o.evalue ? `: ${esc(o.evalue)}` : ""}${o.text ? "\n" + esc(o.text) : ""}</pre>`;
+  else if (o.kind === "error") inner = `<pre class="nb-error"><b>${esc(o.ename)}</b>${o.evalue ? `: ${esc(o.evalue)}` : ""}${o.text ? "\n" + esc(o.text) : ""}</pre><button class="btn sm nb-ask" data-nb-ask="${c.n}">${icon("sparkle")}Ask codepilot</button>`;
   else if (o.kind === "html") inner = `<div class="nb-html">${window.DOMPurify ? cleanDocHtml(o.text, dirOf(tab.path)).innerHTML : `<pre class="nb-text">${esc(o.text)}</pre>`}</div>`;
   else if (o.kind === "image") inner = `<img class="nb-img" src="${esc(nbImageUrl(tab, c.n, `n=${o.n}`))}" alt="Output ${i + 1} of cell ${c.n} (${esc(o.mime)})">`;
   else inner = `<pre class="nb-text">${esc(o.text)}</pre><div class="nb-other muted">${esc(o.mime)}: not shown here</div>`;

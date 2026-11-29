@@ -1051,6 +1051,7 @@ details.card.prop:has(.status.outdated), details.card.prop:has(.status.supersede
 .nb-edit-bar { display: flex; align-items: center; gap: 6px; padding: 3px 6px 3px 10px; border-bottom: 1px solid var(--line); background: var(--bg-1); font-size: var(--fs-sm); }
 .nb-edit-host.code-edit { flex: none; max-height: 70vh; }
 .nb-menu { font-size: var(--fs-lg); line-height: 1; }
+.nb-ask { margin-top: 6px; }
 /* a switcher row's Delete (sessions.js): shown on the row under the mouse or the keys */
 .sess-opt .sess-del { visibility: hidden; flex: none; margin-left: 2px; }
 .sess-opt:hover .sess-del, .sess-opt.hi .sess-del { visibility: visible; }

@@ -153,3 +153,19 @@ def edit(ctx: ToolContext, data: dict, store) -> Response:
     st = path.stat()
     return JSONResponse({"path": asked, "mtime": str(st.st_mtime_ns), "size": st.st_size, "outdated": outdated,
                          **({"undo": undo} if undo else {}), **notebook.view(notebook.scan(after))})
+
+
+def run_command(command: str) -> dict:
+    """Run all's command for the page, and whether its program is on the path codepilot gives commands: when it isn't,
+    the page says what to install rather than failing in the terminal."""
+    import shlex
+    import shutil
+
+    from . import procenv
+
+    try:
+        program = shlex.split(command)[0] if command.strip() else ""
+    except ValueError:
+        program = command.split()[0] if command.split() else ""
+    found = bool(program) and shutil.which(program, path=procenv.env().get("PATH")) is not None
+    return {"command": command, "program": program, "found": found}

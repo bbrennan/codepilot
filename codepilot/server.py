@@ -733,6 +733,7 @@ def create_app(cfg: Config, store: Store | None = None, agent: Agent | None = No
                                          "user_only": sk.user_only}
                                         for sk in skills.discover(root, cfg.home)],
                              "instructions": skills.project_instructions(root, cfg.home)[:4000],
+                             "notebook_run": notebook_routes.run_command(cfg.notebook_run_cmd),
                              "trace_roots": [str(p) for p in await run_in_threadpool(
                                  trace_roots, ToolContext(root=root, cfg=cfg, store=store, session_id=sess.id))]
                              if root else []})
