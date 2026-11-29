@@ -147,6 +147,16 @@ svg.i { width: 16px; height: 16px; flex: none; stroke: currentColor; fill: none;
 .group-head { font-size: var(--fs-sm); font-weight: 650; text-transform: uppercase; letter-spacing: .5px; color: var(--muted); padding: 10px 14px 4px; }
 .group-head .mono { text-transform: none; letter-spacing: 0; } /* a path in a heading is shown as written */
 details.explain > summary { cursor: pointer; list-style: none; }
+/* Memory's sections (memoryview.js): the heading folds; a count sits at its end; a long heading wraps, never cut */
+details.mem-sec > summary { cursor: pointer; list-style: none; display: flex; align-items: baseline; gap: 6px; padding-left: 2px; padding-right: 2px; }
+details.mem-sec > summary::-webkit-details-marker { display: none; }
+details.mem-sec > summary::before { content: ""; flex: none; align-self: center; width: 5px; height: 5px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg); margin: 0 2px 0 1px; transition: transform .12s; }
+details.mem-sec[open] > summary::before { transform: rotate(45deg); }
+details.mem-sec > summary:hover { color: var(--fg-2); }
+.mem-title { min-width: 0; overflow-wrap: anywhere; }
+.mem-count { margin-left: auto; flex: none; text-transform: none; letter-spacing: 0; font-weight: 500; color: var(--faint); font-variant-numeric: tabular-nums; }
+details.mem-sec[open] { padding-bottom: 2px; }
+#memoryView .btn { height: auto; min-height: 26px; padding-block: 4px; white-space: normal; text-align: left; max-width: 100%; } /* a narrow sidebar */
 details.explain > summary::after { content: " ▸"; } details.explain[open] > summary::after { content: " ▾"; }
 .hint { color: var(--muted); font-size: var(--fs-ui); margin: 6px 2px; }
 .field { background: var(--bg-2); border: 1px solid var(--line); border-radius: var(--r-md); padding: 5px 8px; outline: none; width: 100%; }

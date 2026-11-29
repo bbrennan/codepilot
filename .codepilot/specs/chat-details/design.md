@@ -59,8 +59,15 @@ Three small scripts, each loaded after `app.js`; `app.js` gets one call or one a
 
 ## 3. `static/memoryview.js` (new): Memory in folding sections
 
-`renderMemory` and `renderUsage` (app.js:1080–1132) move here unchanged in the first commit. Then each section becomes
-`<details class="mem-sec" data-sec="notes">` with its heading as the `<summary>`:
+`renderMemory` and `renderUsage` move here unchanged in the first commit. `renderUsage` also writes the status bar's
+token count and runs on every usage event with the Memory view closed, so the file is loaded on every page, after
+`app.js`. Nothing calls either while `app.js` itself is loading; the first callers are in `init()` after its first
+`await` (`setView` with Memory remembered, `openSession`), and later `policy.js` and stream events. That `await` could
+return before a later script had run (the parser waits for it while `/api/config` answers): holding a script back
+with `page.route` shows "renderMemory is not defined", and on `develop` already "pruneTabRecords is not defined" for
+`tabstate.js`. `init()` now waits for `DOMContentLoaded` together with the config.
+
+Then each section becomes `<details class="mem-sec" data-sec="notes">` with its heading as the `<summary>`:
 
 | Section | Key | Open at first | Count in the heading |
 |---|---|---|---|
@@ -72,12 +79,25 @@ Three small scripts, each loaded after `app.js`; `app.js` gets one call or one a
 | Analysers | `checks` | no | detected |
 | Modes | `modes` | no | modes |
 | Skills | `skills` | no | skills |
-| Steering (always on) | `steering` | no | docs |
+| Steering (always on) | `steering` | no | always-on docs |
 
-Open and closed states are in `localStorage["cp-memory-open"]` (a list of keys), written on each `toggle` event. The
-"How memory works" disclosure that exists today stays first. An unsaved draft in the notes box survives a fold and a
-re-render (`state.notesDraft`, already there). Paths go through `tilde()` and their elements get
-`overflow-wrap: anywhere` (the notes path, the prices hint).
+- **Saved: what you did, not what a redraw did.** Open sections are in `localStorage["cp-memory-open"]` (a list of
+  keys). A section drawn open also fires `toggle`, a task later; a toggle is saved only when it differs from what is
+  stored, which a redraw's never does. A fold made just before a redraw (its toggle not yet arrived, and lost with
+  the old element) is taken from the old element at the start of the redraw. Nothing is stored until you fold or open
+  one. A stored value that isn't a list, or names a section that no longer exists, gives the first-use state.
+- **A redraw keeps your place**: the folds, the heading you were on (focus), and what you were looking at (that
+  heading, else the first in view, stays where it was on screen; not `scrollTop`, since what is above it can grow).
+- **The steering count** is the always-on docs in `state.steering`, which the Steering view already loads and which
+  lists each doc's `inclusion` from the same discovery as the always-on text. The folder information has only that
+  text, cut at 4,000 characters, so it isn't counted from there; no endpoint or field is added. Memory is drawn again
+  when steering arrives.
+- The "How memory works" disclosure that exists today stays first. The "paused while…" note stays in the "Always
+  allowed" heading and wraps there, folded or not. An unsaved draft in the notes box survives a fold and a re-render
+  (`state.notesDraft`, already there).
+- **Paths.** Already met: the notes path goes through `tilde()` and wraps (`test_copy_ui.py`), and so do the price
+  hints' paths, except "Not counted: no price for … in <path>", which now wraps. The always-on steering text, the
+  modes hint and the view's buttons wrap too, so nothing runs past a 180px sidebar.
 
 ## Decisions
 
@@ -102,6 +122,9 @@ re-render (`state.notesDraft`, already there). Paths go through `tilde()` and th
   as written, escaped, and nothing without one; the code button copies only the code, through `copyText`'s fallback;
   the second-opinion card; where the button sits on an 80-line reply and replies with code first, alone and last,
   with the chat at its narrowest, overlapping nothing; the two names (2.x).
-- `tests/e2e/test_memory_view_ui.py` (new): the first-use open and folded sections with their counts; fold Notes,
-  reload, it is still folded; type in Notes, fold and unfold, the draft is there; the notes path starts with `~` and
-  its box is no wider than the sidebar (3.x).
+- `tests/e2e/test_memory_view_ui.py` (new): the first-use open and folded sections with their counts, nothing stored;
+  a fold remembered after a reload; folding by keyboard; bad stored values; a redraw (an allow rule removed, a taint
+  and a usage event) keeps folds, place and focus, and stores nothing of its own; a fold just before a redraw; the
+  notes draft; start-up with a script held back; every section at a 180 and 200px sidebar, with long paths, and the
+  folded "paused while…" heading (3.x). The keyboard audit visits Memory folded and open. The notes path's `~` and
+  wrapping were already covered in `test_copy_ui.py`.

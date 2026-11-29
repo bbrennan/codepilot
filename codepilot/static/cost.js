@@ -40,7 +40,7 @@ function costFooter(u) {
   if (!u.prices.loaded) return `<div class="hint wrap-any">Add prices to see dollars: copy <span class="mono">bench/prices.example.toml</span> to <span class="mono">${esc(tilde(u.prices.path))}</span>.</div>`;
   const limit = u.budget?.limit, missing = u.today.unpriced;
   return `<div class="mono" style="font-size:var(--fs-sm);margin-top:4px">Today ${partialUsd(u.today.total, missing)}${limit ? ` of ${fmtUsd(limit)}` : ""} (all sessions)</div>`
-    + (missing.length ? `<div class="hint">Not counted: no price for ${esc(missing.map(shortModel).join(", "))} in <span class="mono">${esc(tilde(u.prices.path))}</span>.</div>` : "");
+    + (missing.length ? `<div class="hint wrap-any">Not counted: no price for ${esc(missing.map(shortModel).join(", "))} in <span class="mono">${esc(tilde(u.prices.path))}</span>.</div>` : "");
 }
 
 // Before "Run all remaining": what the tasks so far suggest. With nothing to go on, it just runs.

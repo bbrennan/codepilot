@@ -37,8 +37,23 @@ One branch and PR per task. After ui-review-fixes task 2 (`place.js`) and keyboa
     reply and of replies with code first, alone and last, at 1024×700 with the chat at 300px, overlapping neither the
     code's Copy, the label, the code nor the words, and the label never covers code; replies stay in the chat during
     a plan, and Copy works wherever a reply is drawn; both names, "Copy reply" and "Copy code")_
-- [ ] 3. Memory & context in folding sections (`feature/memory-sections`)
+- [x] 3. Memory & context in folding sections (`feature/memory-sections`)
   - Test first (Playwright): what is open at first; a fold remembered; the notes draft kept; paths with `~` that wrap.
   - `static/memoryview.js` (new: `renderMemory` and `renderUsage` moved, then the sections), `index.html`, `app.js`
-    (the block removed), `app.css`; `docs/usage.md` (Memory), `docs/architecture.md` (script list).
+    (the block removed; `init()` waits for every script; Memory redrawn when steering loads), `cost.js` (a price
+    hint's path wraps), `app.css`; `docs/usage.md` (Memory), `docs/architecture.md` (script list).
   - _Requirements: 3.1, 3.2, 3.3_
+  - _Tests: tests/e2e/test_memory_view_ui.py (new: "How memory works" still first and folded; the nine sections in
+    order, working memory, summary, notes, allow list and usage open and the rest folded, with nothing stored; counts
+    for working memory (a percentage), rules, analysers, modes and skills as the folder reports them, and the always-on
+    steering docs as the Steering view lists them; a fold and an opened section remembered after a reload; folding
+    by Enter and Space; a stored value that isn't a list of sections, or names one that no longer exists, gives the
+    first-use state, and `[]` folds all; an allow rule removed, a taint and a usage event keep the folds, the first
+    heading in view where it was on screen and the focus on its heading, and store nothing of their own; a fold made
+    just before a redraw is kept (failed without taking it from the old element); the notes draft survives a fold and
+    a redraw; start-up with Memory remembered and `memoryview.js` or `tabstate.js` held back draws Memory and the
+    status bar's tokens with no error (both failed before: "renderMemory is not defined", "pruneTabRecords is not
+    defined"); every section at a 180 and 200px sidebar, all open, with an unpriced model's path, a long steering
+    line and the folded "paused while…" heading, nothing past the edge or cut off); test_keyboard_access_ui.py (the
+    audit visits Memory folded and open). 3.3's notes path was already met: test_copy_ui.py
+    (test_the_memory_view_is_compact_and_nothing_is_cut_off, test_a_long_notes_path_wraps_inside_the_sidebar)._

@@ -307,6 +307,13 @@ def test_nothing_you_can_click_is_out_of_reach_of_the_keyboard(page, server, ses
     page.evaluate("setView('steering')")
     page.locator("#steeringView .row.steer").first.wait_for()
     audit(page, "Steering")
+    page.evaluate("() => localStorage.setItem('cp-memory-open', '[]')")  # (every section folded: its heading alone)
+    page.evaluate("setView('memory')")
+    page.locator("#memoryView details[data-sec=steering]").wait_for(state="attached")
+    audit(page, "Memory, folded")
+    page.evaluate("() => { localStorage.removeItem('cp-memory-open'); renderMemory(); }")
+    page.evaluate("() => document.querySelectorAll('#memoryView details').forEach((d) => { d.open = true; })")
+    audit(page, "Memory, open")
 
 
 def test_the_palette_is_in_reach_of_the_keyboard_in_each_mode(page, server, session):
