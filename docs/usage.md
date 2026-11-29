@@ -255,6 +255,15 @@ cell its run number (`[7]`, or `[ ]` if it hasn't run). The bar says how many ce
   a change opens the notebook at its cell. Its plain edit tool refuses a notebook, and **Preview replace** (Search)
   leaves notebooks out and names them with the other files it skipped. Wherever a mode stops codepilot proposing
   changes (Ask, Plan, Bug-hunt, Review, and a mode of yours that blocks `propose_edit`), it can't change cells either.
+- **You change cells.** **Edit** on a cell (or Enter on it) opens its source in the code editor, in place: ⌘S saves
+  it, and Escape or **Done** goes back to the cell (asking first if there are unsaved changes). One cell is edited at
+  a time. A cell's **⋯** adds a code or Markdown cell below (which opens to be written), moves it up or down, clears
+  its outputs, or deletes it, with **Undo** in the notice; **Clear all outputs** is in the bar. Your changes follow
+  the same rules as codepilot's: only the cell changes, and saving a code cell's source clears its outputs. If the
+  file changed on disk since it was shown, saving asks first, and then writes only your cell over it. While you edit
+  a cell the notebook isn't redrawn under you: it says "changed on disk". An unsaved cell is kept when you switch tabs
+  and when the page reloads (the tab shows ● as for any unsaved file). A change of codepilot's waiting for another cell
+  still applies after you save; one waiting for the cell you changed goes out of date, and a notice says so.
 - **Changes to a notebook are shown by cell**, in Review, in a change's card in the chat and in the Changes view: each
   changed cell under a heading with its number and type (`cell 4 · code`), its source lines added and removed. A cell
   added, deleted or moved is shown as that. Outputs are never shown in a diff: a changed output is one line

@@ -44,14 +44,30 @@ async function openNotebook(path, cell, view) {
   } catch (err) { toast(err.message, true); }
 }
 
-// The file changed on disk (checkDisk): drawn again, with the cell that was at the top still at the top.
-async function reloadNotebook(tab) {
+// The file changed on disk (checkDisk): drawn again, with the cell that was at the top still at the top. False when it
+// was left alone for checkDisk to say so: the JSON view's unsaved edit.
+async function reloadNotebook(tab, seen) {
+  // A disk check that read the file before a change of yours was written, or while one is (notebookedit.js), says
+  // nothing new: the change answers with the notebook itself.
+  if (tab.nbWriting || nbOlder(seen, tab.mtime)) return true;
+  if (tab.cellEdit) { // never redrawn under a cell being edited: it says so, and saving asks first (notebookedit.js)
+    if (!tab.cellEdit.disk) { tab.cellEdit.disk = true; nbEditState(tab); }
+    return true;
+  }
+  if (tab.dirty) return false;
   const got = await fetchNotebook(tab.path).catch(() => null);
-  if (!got) return;
+  // Read before a change of yours that has been drawn since: it would put the older notebook back.
+  if (!got || tab.nbWriting || tab.cellEdit || nbOlder(got.nb.mtime, tab.mtime)) return true;
   Object.assign(tab, { nb: got.nb, content: got.content, mtime: got.nb.mtime, tooLarge: got.tooLarge });
   if (tab.editing) tab.draft = got.content; // (the JSON editor: checkDisk reloads only a tab with no unsaved edits)
   if (tab.ed) tab.ed.setText(got.content);
   else if (state.active === tab.id) renderEditor();
+  return true;
+}
+
+// Whether mtime a (nanoseconds, as text) is older than b.
+function nbOlder(a, b) {
+  return /^\d+$/.test(a || "") && /^\d+$/.test(b || "") && BigInt(a) < BigInt(b);
 }
 
 // ---- the bar
@@ -65,6 +81,7 @@ function notebookBar(tab) {
   return `<div class="ed-bar"><span class="crumbs">${parts.slice(0, -1).map(esc).join(" › ")}${parts.length > 1 ? " › " : ""}<b>${esc(parts.at(-1))}</b></span>
       <span class="spacer"></span><span class="muted ed-count">${what}</span>
       ${notebookSwitch(tab.view === "json" ? "json" : "notebook")}
+      ${nb.error || tab.view === "json" ? "" : `<button class="btn" id="nbClearAll" title="Clear every cell's outputs and run number">${icon("x")}${lbl("Clear all outputs")}</button>`}
       <button class="btn" id="fAdd" title="Reference in chat">${icon("at")}${lbl("Add to chat")}</button>
       <button class="btn ghost" id="fReload" title="Reload from disk" aria-label="Reload from disk">${icon("refresh")}</button></div>`;
 }
@@ -102,7 +119,7 @@ function nbCellHtml(tab, c) {
   return `<div class="nb-cell${on ? " sel" : ""}" role="listitem" data-cell="${c.n}" data-kind="${esc(c.type)}"${c.id ? ` data-cell-id="${esc(c.id)}"` : ""} aria-label="Cell ${c.n}, ${esc(c.type)}">
     <div class="nb-rail" aria-hidden="true"><span class="nb-n">${c.n}</span>${run}</div>
     <div class="nb-body">${body}${outs}</div>
-    <div class="nb-acts"><button class="icon-btn sm" data-nb-add="${c.n}" title="Add cell ${c.n} to chat" aria-label="Add cell ${c.n} to chat">${icon("at")}</button><button class="icon-btn sm" data-nb-copy="${c.n}" title="Copy cell ${c.n}'s source" aria-label="Copy cell ${c.n}'s source">${icon("copy")}</button></div>
+    <div class="nb-acts"><button class="icon-btn sm" data-nb-edit="${c.n}" title="Edit cell ${c.n} (Enter)" aria-label="Edit cell ${c.n}">${icon("edit")}</button><button class="icon-btn sm" data-nb-add="${c.n}" title="Add cell ${c.n} to chat" aria-label="Add cell ${c.n} to chat">${icon("at")}</button><button class="icon-btn sm" data-nb-copy="${c.n}" title="Copy cell ${c.n}'s source" aria-label="Copy cell ${c.n}'s source">${icon("copy")}</button><button class="icon-btn sm nb-menu" data-nb-menu="${c.n}" title="More: add, move, clear, delete" aria-label="More actions for cell ${c.n}" aria-haspopup="menu">⋯</button></div>
   </div>`;
 }
 
@@ -152,6 +169,7 @@ function nbAfterDraw(tab) {
   nbShowPlace(tab, scroll);
   nbTrackPlace(tab, scroll);
   renderMermaid(list);
+  nbEditMount(tab); // notebookedit.js: the cell being edited
   window.a11y?.notebookRendered(tab);
 }
 
@@ -207,7 +225,7 @@ $("#editor").addEventListener("click", (e) => {
   if (add) { const n = +add.dataset.nbAdd, s = tab.cellSel; insertRef(tab.path, s && n >= s.a && n <= s.b ? nbRange(tab) : `:${n}`); return; }
   if (copy) { copyText(tab.nb.cells[+copy.dataset.nbCopy - 1]?.source ?? "", "the cell's source"); return; }
   const cell = e.target.closest(".nb-cell");
-  if (cell && !e.target.closest("a, button, input, .nb-html") && !String(getSelection())) nbPick(tab, +cell.dataset.cell, e.shiftKey);
+  if (cell && !e.target.closest("a, button, input, .nb-html, .nb-edit") && !String(getSelection())) nbPick(tab, +cell.dataset.cell, e.shiftKey);
 });
 
 // ⌘L on a notebook: its selected cells, as linesel.js answers for a file's lines.

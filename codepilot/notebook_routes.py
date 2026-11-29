@@ -111,3 +111,45 @@ def git_diffs(run: Callable[..., str], root: Path, base: str) -> str:
                 "deleted file mode 100644\n" if status.startswith("D") else ""
             out.append(f"diff --git a/{rel} b/{rel}\n{mode}{body}")
     return "".join(out)
+
+
+# Your own changes to cells (notebookedit.js): the same splice and check as codepilot's, written at once. A cell you
+# change is the only text that changes, so a waiting change of codepilot's to another cell still applies, and one to
+# this cell goes out of date, as any change does when its text changes under it.
+ACTIONS = ("replace", "insert", "delete", "restore", "move", "clear")
+
+
+def edit(ctx: ToolContext, data: dict, store) -> Response:
+    from .tools import retire_stale_proposals
+
+    asked = str(data.get("path") or "")
+    try:
+        path = ctx.resolve(asked)
+    except ToolError as exc:
+        return _err(str(exc), 404)
+    if not path.is_file() or not notebook.is_notebook(path):
+        return _err(f"{asked} isn't a notebook")
+    if data.get("action") not in ACTIONS:
+        return _err(f"Unknown action {data.get('action')!r}")
+    base = data.get("base_mtime")
+    if base and str(path.stat().st_mtime_ns) != str(base) and not data.get("force"):
+        return _err(f"{asked} changed on disk since it was shown.", 409)
+    try:
+        text = textfile.read(path)
+        nb = notebook.scan(text)
+        undo = None
+        if data["action"] == "delete":  # what Undo sends back: the cell's own text, after the cell before it
+            c = notebook.cell_at(nb, data.get("cell", ""))
+            undo = {"action": "restore", "after": (nb.cells[c.index - 1].id or str(c.index)) if c.index else "",
+                    "raw": text[c.span[0]:c.span[1]]}
+        old, new = notebook.splice(text, {**data, "after": data.get("cell", "")}
+                                   if data["action"] in ("insert",) else data)
+        after = text.replace(old, new, 1)
+        notebook.check(after)
+    except (notebook.NotebookError, textfile.NotUTF8) as exc:
+        return _err(str(exc))
+    textfile.write(path, after)
+    outdated = retire_stale_proposals(store, ctx.session_id, ctx.root)
+    st = path.stat()
+    return JSONResponse({"path": asked, "mtime": str(st.st_mtime_ns), "size": st.st_size, "outdated": outdated,
+                         **({"undo": undo} if undo else {}), **notebook.view(notebook.scan(after))})

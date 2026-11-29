@@ -376,11 +376,11 @@ async function checkDisk() {
       if (m === undefined || m === tab.mtime) continue;
       gitChanged = true; // (an edit in place changes no folder's stamp)
       if (m === null) { tab.mtime = null; if (!disk.warned.has(tab.path)) { disk.warned.add(tab.path); toast(`${tab.path} was deleted on disk.`); } continue; }
+      if (tab.nb && await reloadNotebook(tab, m)) continue; // notebookview.js: its cells, the place kept, a cell being edited marked
       if (tab.dirty) { // never overwrite unsaved edits; saving asks before replacing the newer file
         if (!disk.warned.has(tab.path + m)) { disk.warned.add(tab.path + m); toast(`${tab.path} changed on disk. Your unsaved edits are kept; saving will ask before overwriting.`); }
         continue;
       }
-      if (tab.nb) { await reloadNotebook(tab); continue; } // notebookview.js: its cells, the place kept
       const f = await api(`/api/sessions/${state.sid}/files?path=${encodeURIComponent(tab.path)}`).catch(() => null);
       if (!f || f.content == null) continue;
       Object.assign(tab, { content: f.content, mtime: f.mtime, encoding: f.encoding }, tab.editing ? { draft: f.content } : {});

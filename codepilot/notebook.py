@@ -654,6 +654,41 @@ def _piece(text: str, a: int, b: int, new: str, cells: list[Cell], first: int, l
     return text[a:b], new
 
 
+def _insert(text: str, nb: Notebook, after: str, cells: list[dict] | str) -> tuple[str, str]:
+    """The piece for cells put after the cell `after` (or at the top, for ""): new cells, written in the file's style,
+    or one cell's own text (str), put back as it was."""
+    unit, comma, _ = _style(nb)
+
+    def written(indent: str, sep: str) -> str:
+        return cells if isinstance(cells, str) else sep.join(_dumps(c, nb, indent, sort=True) for c in cells)
+
+    if not nb.cells:  # `"cells": []` becomes the cells, at the file's indent
+        s0, s1 = nb.cells_span
+        key = text.rfind('"cells"', 0, s0)
+        indent = _indent_at(text, key)
+        if unit is None:
+            listed = "[" + written("", comma) + "]"
+        else:
+            inner = indent + unit
+            listed = "[\n" + inner + written(inner, ",\n" + inner) + "\n" + indent + "]"
+        return _piece(text, key, s1, _endings(text[key:s0] + listed, text), [], 0, 0)
+    # The piece takes in what's on the far side of the gap too (the next cell, the list's "]", or its "[" before the
+    # first cell), so it's never the same text as a replace or a delete's piece: a newer change with the same old text
+    # replaces a waiting one (tools.propose_edit), and these are different changes.
+    anchor = cell_at(nb, after) if after else nb.cells[0]
+    indent = _indent_at(text, anchor.span[0])
+    sep = comma.rstrip() + ("\n" + indent if unit is not None else " " if comma.endswith(" ") else "")
+    if not after:  # from the list's "[" to the end of the first cell
+        a, gap, b = nb.cells_span[0], anchor.span[0], anchor.span[1]
+        new = text[a:gap] + written(indent, sep) + sep + text[gap:b]
+        return _piece(text, a, b, _endings(new, text), nb.cells, 0, 0)
+    nxt = nb.cells[anchor.index + 1] if anchor.index + 1 < len(nb.cells) else None
+    a, gap = anchor.span
+    b = nxt.span[1] if nxt else nb.cells_span[1]  # to the end of the next cell, or past the list's "]"
+    new = text[a:gap] + sep + written(indent, sep) + text[gap:b]
+    return _piece(text, a, b, _endings(new, text), nb.cells, anchor.index, nxt.index if nxt else anchor.index)
+
+
 def splice(text: str, edit: dict) -> tuple[str, str]:
     """The smallest piece of the file an edit changes, as it is and as it will be: (old, new), old found once in text.
     Everything else stays byte for byte. edit["action"]: "replace" (cell, source), "insert" (after: a cell, or "" for
@@ -680,35 +715,41 @@ def splice(text: str, edit: dict) -> tuple[str, str]:
             raise NotebookError("There are no cells to insert.")
         taken = {c.id for c in nb.cells if c.id}
         made = [_new_cell(nb, s if isinstance(s, dict) else {}, taken) for s in specs]
-        if not nb.cells:  # `"cells": []` becomes the new cells, at the file's indent
-            s0, s1 = nb.cells_span
-            key = text.rfind('"cells"', 0, s0)
-            indent = _indent_at(text, key)
-            unit = _style(nb)[0]
-            if unit is None:
-                listed = "[" + ", ".join(_dumps(c, nb, "", sort=True) for c in made) + "]"
-            else:
-                inner = indent + unit
-                listed = "[\n" + ",\n".join(inner + _dumps(c, nb, inner, sort=True) for c in made) + "\n" + indent + "]"
-            return _piece(text, key, s1, _endings(text[key:s0] + listed, text), [], 0, 0)
-        # The piece takes in what's on the far side of the gap too (the next cell, the list's "]", or its "[" before the
-        # first cell), so it's never the same text as a replace or a delete's piece: a newer change with the same old
-        # text replaces a waiting one (tools.propose_edit), and these are different changes.
-        after = str(edit.get("after", "") or "").strip()
-        anchor = cell_at(nb, after) if after else nb.cells[0]
-        indent = _indent_at(text, anchor.span[0])
-        unit, comma = _style(nb)[0], _style(nb)[1]
-        sep = comma.rstrip() + ("\n" + indent if unit is not None else " " if comma.endswith(" ") else "")
-        written = sep.join(_dumps(c, nb, indent, sort=True) for c in made)
-        if not after:  # from the list's "[" to the end of the first cell
-            a, gap, b = nb.cells_span[0], anchor.span[0], anchor.span[1]
-            new = text[a:gap] + written + sep + text[gap:b]
-            return _piece(text, a, b, _endings(new, text), nb.cells, 0, 0)
-        nxt = nb.cells[anchor.index + 1] if anchor.index + 1 < len(nb.cells) else None
-        a, gap = anchor.span
-        b = nxt.span[1] if nxt else nb.cells_span[1]  # to the end of the next cell, or past the list's "]"
-        new = text[a:gap] + sep + written + text[gap:b]
-        return _piece(text, a, b, _endings(new, text), nb.cells, anchor.index, nxt.index if nxt else anchor.index)
+        return _insert(text, nb, str(edit.get("after", "") or "").strip(), made)
+    if action == "restore":  # a deleted cell put back as it was (its own bytes), after a cell or at the top
+        raw = str(edit.get("raw", ""))
+        try:
+            value = json.loads(raw)
+        except ValueError:
+            value = None
+        if not isinstance(value, dict) or value.get("cell_type") not in CELL_TYPES:
+            raise NotebookError("That isn't a cell to put back.")
+        return _insert(text, nb, str(edit.get("after", "") or "").strip(), raw)
+    if action == "move":
+        c = cell_at(nb, edit.get("cell", ""))
+        up = edit.get("direction") == "up"
+        other = c.index - 1 if up else c.index + 1
+        if not 0 <= other < len(nb.cells):
+            raise NotebookError(f"Cell {c.number} is already the {'first' if up else 'last'}.")
+        first, second = (nb.cells[other], c) if up else (c, nb.cells[other])
+        between = text[first.span[1]:second.span[0]]  # (the comma and line break between them, as they were)
+        swapped = text[second.span[0]:second.span[1]] + between + text[first.span[0]:first.span[1]]
+        return _piece(text, first.span[0], second.span[1], swapped, nb.cells, first.index, second.index)
+    if action == "clear":  # outputs and run number: one code cell's, or (cell "") every one's
+        named = str(edit.get("cell", "") or "").strip()
+        targets = [cell_at(nb, named)] if named else nb.cells
+        spans = [(c.keys[k], v) for c in targets if c.kind == "code"
+                 for k, v in (("outputs", "[]"), ("execution_count", "null"))
+                 if k in c.keys and text[c.keys[k][0]:c.keys[k][1]] != v]
+        if not spans:
+            raise NotebookError(f"Cell {targets[0].number} has no outputs to clear." if named else
+                                "There are no outputs to clear.")
+        firsts = [c for c in targets if any(c.span[0] <= s0 < c.span[1] for (s0, _), _ in spans)]
+        a, b = firsts[0].span[0], firsts[-1].span[1]
+        body = text[a:b]
+        for (s0, s1), value in sorted(spans, reverse=True):
+            body = body[:s0 - a] + value + body[s1 - a:]
+        return _piece(text, a, b, body, nb.cells, firsts[0].index, firsts[-1].index)
     if action == "delete":
         c = cell_at(nb, edit.get("cell", ""))
         if len(nb.cells) == 1:  # the only cell: the list is left empty, as Jupyter writes one

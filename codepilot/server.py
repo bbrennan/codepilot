@@ -1134,6 +1134,11 @@ def create_app(cfg: Config, store: Store | None = None, agent: Agent | None = No
     def notebook_output(request: Request) -> Response:  # (one image of it)
         return notebook_routes.output(ctx_for(request.path_params["sid"]), request)
 
+    async def notebook_edit(request: Request) -> Response:  # (your own change to its cells)
+        ctx = ctx_for(request.path_params["sid"])
+        data = await json_body(request)
+        return await run_in_threadpool(notebook_routes.edit, ctx, data, store)
+
     def raw_file(request: Request) -> Response:  # blocking I/O: runs in a worker thread
         """An image from the workspace, for Markdown previews and the image viewer. Images only, and served
         so it can never run script in this page's origin (an SVG can carry script)."""
@@ -1375,6 +1380,7 @@ def create_app(cfg: Config, store: Store | None = None, agent: Agent | None = No
         Route("/api/sessions/{sid}/raw", needs_workspace(raw_file)),
         Route("/api/sessions/{sid}/notebook", needs_workspace(notebook_view)),
         Route("/api/sessions/{sid}/notebook/output", needs_workspace(notebook_output)),
+        Route("/api/sessions/{sid}/notebook/edit", needs_workspace(notebook_edit), methods=["POST"]),
         Route("/api/sessions/{sid}/specs", needs_workspace(spec_list)),
         Route("/api/sessions/{sid}/specs", needs_workspace(spec_create), methods=["POST"]),
         Route("/api/sessions/{sid}/specs/{name}/{action}", needs_workspace(spec_action), methods=["POST"]),

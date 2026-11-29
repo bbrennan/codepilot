@@ -447,3 +447,59 @@ def test_no_two_kinds_of_edit_of_one_cell_have_the_same_piece():
         pieces["insert at top"] = notebook.splice(text, {"action": "insert", "after": "",
                                                          "cells": [{"cell_type": "code", "source": "n"}]})[0]
         assert len(set(pieces.values())) == len(pieces), cid
+
+
+# -- task 5: move, clear, and a deleted cell put back --------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("style", STYLES)
+def test_move_a_cell_up_or_down_swaps_it_with_its_neighbour_and_nothing_else(style):
+    text = nb_text(SAMPLE, **STYLES[style])
+    for cid, way, order in [("c2", "up", ["m1", "c2", "c1", "c3", "c4"]), ("c2", "down", ["m1", "c1", "c3", "c2", "c4"]),
+                            ("m1", "down", ["c1", "m1", "c2", "c3", "c4"]), ("c4", "up", ["m1", "c1", "c2", "c4", "c3"])]:
+        old, new = notebook.splice(text, {"action": "move", "cell": cid, "direction": way})
+        after = applied(text, (old, new))
+        untouched_around(text, after, old, new)
+        nb = notebook.scan(after)
+        assert [c.id for c in nb.cells] == order
+        assert sorted(c.value["id"] for c in nb.cells) == sorted(c["id"] for c in SAMPLE)
+        assert {c.id: c.value for c in nb.cells} == {c["id"]: c for c in SAMPLE}  # each cell as it was
+    for cid, way in [("m1", "up"), ("c4", "down")]:
+        with pytest.raises(NotebookError, match="already the (first|last)"):
+            notebook.splice(text, {"action": "move", "cell": cid, "direction": way})
+
+
+def test_clear_one_cells_outputs_or_all_of_them():
+    text = nb_text(SAMPLE)
+    old, new = notebook.splice(text, {"action": "clear", "cell": "c1"})
+    after = applied(text, (old, new))
+    untouched_around(text, after, old, new)
+    nb = notebook.scan(after)
+    assert nb.cells[1].value["outputs"] == [] and nb.cells[1].value["execution_count"] is None
+    assert nb.cells[1].source == SAMPLE[1]["source"][0] + SAMPLE[1]["source"][1]  # (the source stays)
+    assert nb.cells[2].value["outputs"] == SAMPLE[2]["outputs"]
+    old, new = notebook.splice(text, {"action": "clear", "cell": ""})  # all of them
+    nb = notebook.scan(applied(text, (old, new)))
+    assert all(c.value.get("outputs", []) == [] and c.value.get("execution_count") is None for c in nb.cells)
+    assert [c.source for c in nb.cells] == [notebook.joined(c["source"]) for c in SAMPLE]
+    with pytest.raises(NotebookError, match="no outputs"):
+        notebook.splice(nb_text([md("# x")]), {"action": "clear", "cell": ""})
+
+
+@pytest.mark.parametrize("which", ["m1", "c2", "c4"])
+@pytest.mark.parametrize("style", ["jupyter", "crlf", "no final newline", "indent 2"])
+def test_a_deleted_cell_is_put_back_byte_for_byte(which, style):
+    text = nb_text(SAMPLE, **STYLES[style])
+    nb = notebook.scan(text)
+    c = notebook.cell_at(nb, which)
+    raw, before = text[c.span[0]:c.span[1]], ("" if c.index == 0 else nb.cells[c.index - 1].id)
+    gone = applied(text, notebook.splice(text, {"action": "delete", "cell": which}))
+    back = applied(gone, notebook.splice(gone, {"action": "restore", "after": before, "raw": raw}))
+    assert back == text
+
+
+def test_the_only_cell_deleted_and_put_back_is_the_file_it_was():
+    text = nb_text([code("x", count=1, cid="only")])
+    raw = text[notebook.scan(text).cells[0].span[0]:notebook.scan(text).cells[0].span[1]]
+    gone = applied(text, notebook.splice(text, {"action": "delete", "cell": "only"}))
+    assert applied(gone, notebook.splice(gone, {"action": "restore", "after": "", "raw": raw})) == text

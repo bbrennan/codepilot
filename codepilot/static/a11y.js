@@ -482,6 +482,7 @@ function a11yNotebookRendered(tab) { a11yNotebookAt(tab.cell || tab.topCell || 1
 document.addEventListener("keydown", (e) => {
   const cell = e.target; if (!cell.matches?.("#nbCells .nb-cell") || e.altKey || e.metaKey || e.ctrlKey || e.isComposing) return;
   const tab = activeFileTab(), cells = [...document.querySelectorAll("#nbCells .nb-cell")], i = cells.indexOf(cell);
+  if (e.key === "Enter" && !e.shiftKey && tab) { e.preventDefault(); nbEdit(tab, +cell.dataset.cell); return; } // notebookedit.js
   const to = { ArrowDown: cells[i + 1], ArrowUp: cells[i - 1], Home: cells[0], End: cells.at(-1) }[e.key];
   if (!to || !tab) return;
   e.preventDefault();

@@ -43,7 +43,8 @@ function fileRecord(t) {
   const rec = { path: t.path, view: t.view || null, topLine: place?.topLine ?? (t.topLine || 1), scroll: t.scroll || 0,
     sel: t.sel || null, caret: place?.caret ?? t.caret ?? null, editing: !!t.editing, editPreview: !!t.editPreview };
   if (t.nb) Object.assign(rec, { topCell: t.topCell || 1, topId: t.topId || null, topOffset: t.topOffset || 0, cell: t.cell || null,
-    cellSel: t.cellSel || null }); // (notebookview.js: a notebook's place is a cell)
+    cellSel: t.cellSel || null, // (notebookview.js: a notebook's place is a cell)
+    cellEdit: t.cellEdit?.dirty ? (({ key, n, source, text, base }) => ({ key, n, source, text, base }))(t.cellEdit) : null });
   // Only an edit that differs from the file, and never for one that isn't UTF-8 (it can't be edited here).
   if (t.dirty && t.draft != null && !t.encoding) Object.assign(rec, { draft: t.draft, baseMtime: t.mtime ?? null });
   return rec;
@@ -134,6 +135,10 @@ async function reopenFile(r, found) {
     caret: r.caret ?? null, flash: null, editPreview: !!r.editPreview });
   if (tab.nb) Object.assign(tab, { topCell: r.topCell || 1, topId: r.topId || null, topOffset: r.topOffset || 0, cell: r.cell || null,
     cellSel: r.cellSel || null });
+  if (tab.nb && r.cellEdit && typeof r.cellEdit.text === "string") { // a cell's unsaved edit (notebookedit.js), on its own base
+    Object.assign(tab, { cellEdit: { ...r.cellEdit, dirty: true }, dirty: true });
+    return;
+  }
   if (tab.encoding) return;
   if (draft != null) {
     // The draft's own base: when the file changed since, checkDisk says so once, and Save asks before overwriting.
