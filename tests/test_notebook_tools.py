@@ -157,3 +157,31 @@ def test_a_summary_names_the_notebooks_read(cfg, store, repo):
                                                           "input": {"path": "a.ipynb"}}}]}]
     state = Agent(cfg, store, llm=FakeLLM([])).ctxm.working_state(sid, old)
     assert "Files examined or changed earlier: a.ipynb" in state
+
+
+# -- task 3: every proposal diff of a notebook is by cell ----------------------------------------------------------------
+
+
+def test_each_way_a_proposals_diff_is_made_shows_a_notebook_by_cell(cfg, store, repo):
+    from starlette.testclient import TestClient
+
+    from codepilot import notebook
+    from codepilot.server import create_app
+
+    (repo / "a.ipynb").write_text(nb_text(SAMPLE))
+    client = TestClient(create_app(cfg, store, Agent(cfg, store, llm=FakeLLM([]))))
+    h = {"X-Codepilot": "1"}
+    sid = client.post("/api/sessions", json={"repo": str(repo)}, headers=h).json()["id"]
+    text = (repo / "a.ipynb").read_text()
+    c = notebook.scan(text).cells[3]
+    old = text[c.span[0]:c.span[1]]
+    p = store.add_proposal(sid, "a.ipynb", old, old.replace("df['region']", "df['area']"), "rename")
+
+    def diff_of(pid):
+        return next(x for x in client.get(f"/api/sessions/{sid}", headers=h).json()["proposals"] if x["id"] == pid)["diff"]
+
+    assert "@@ -1 +1 @@ cell 4 · code\n-df['region']\n+df['area']" in diff_of(p.id)  # waiting: against the file
+    assert client.post(f"/api/proposals/{p.id}/apply", headers=h).status_code == 200
+    assert "@@ -1 +1 @@ cell 4 · code\n-df['region']\n+df['area']" in diff_of(p.id)  # applied: before and after
+    q = store.add_proposal(sid, "a.ipynb", old, old.replace("df['region']", "df['x']"), "again")
+    assert "@@ -1 +1 @@ cell c3 · code\n-df['region']\n+df['x']" in diff_of(q.id)  # out of date: its own fragments

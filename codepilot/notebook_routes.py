@@ -4,6 +4,7 @@ here and notebook.py knows the format. Blocking file reads: the server runs thes
 from __future__ import annotations
 
 import threading
+from collections.abc import Callable
 from pathlib import Path
 
 from starlette.requests import Request
@@ -82,3 +83,31 @@ def output(ctx: ToolContext, request: Request) -> Response:
     except notebook.NotebookError as exc:
         return _err(str(exc), 404)
     return Response(data, media_type=mime, headers=IMAGE_HEADERS)
+
+
+# The Changes view: notebooks are left out of the one `git diff` and diffed here by cell, then put after it. So a
+# notebook's diff is read as its cells, and one notebook's outputs can't use up the room every other file's diff has.
+NOTEBOOKS = ":(exclude,icase)*.ipynb"
+MAX_NOTEBOOK_DIFF = 1_000_000  # characters for each notebook's diff (outputs are only said, so this is plenty)
+
+
+def git_diffs(run: Callable[..., str], root: Path, base: str) -> str:
+    """Each changed notebook's diff by cell against `base` ("HEAD", or "" for the index before the first commit), as
+    `git diff` writes a file's: run(*args) runs git in the repository and gives what it printed."""
+    listed = run("diff", "--name-status", "-z", "--no-renames", *([base] if base else []), "--", "*.ipynb")
+    fields, out = listed.split("\0"), []
+    for status, rel in zip(fields[0::2], fields[1::2], strict=False):
+        if not rel or not notebook.is_notebook(rel):
+            continue
+        before = "" if status.startswith("A") else run("show", f"{base}:{rel}")
+        path = root / rel
+        try:
+            after = textfile.read(path, errors="replace") if path.is_file() else ""
+        except OSError:
+            after = ""
+        body = notebook.diff(rel, before, after)[:MAX_NOTEBOOK_DIFF]
+        if body:
+            mode = "new file mode 100644\n" if status.startswith("A") else \
+                "deleted file mode 100644\n" if status.startswith("D") else ""
+            out.append(f"diff --git a/{rel} b/{rel}\n{mode}{body}")
+    return "".join(out)

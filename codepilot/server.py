@@ -1195,15 +1195,17 @@ def create_app(cfg: Config, store: Store | None = None, agent: Agent | None = No
         added = [git_of(f) for f in ctx.folders if f.is_dir()]
         if not gitwork.is_repo(ctx.root):
             return JSONResponse({"git": False, "folders": added})
+        base = "HEAD" if run("rev-parse", "--verify", "-q", "HEAD") else ""
         return JSONResponse({"git": True, "branch": branch_of(ctx.root), "folders": added, **changed(ctx.root),
                              "working": working_in(ctx.root),
                              # The page reads names from a/ and b/: settings like diff.noprefix mustn't change them.
                              # Against the last commit, staged or not (there's no staging area here): a `git rm`'d
                              # file is in it too. Before the first commit there's nothing to compare with but the index.
+                             # Notebooks are diffed by cell (notebook_routes.py), after the rest and outside its room.
                              "diff": run("-c", "diff.noprefix=false", "-c", "diff.mnemonicPrefix=false", "diff",
-                                         "--src-prefix=a/", "--dst-prefix=b/",
-                                         *(["HEAD"] if run("rev-parse", "--verify", "-q", "HEAD") else []))
-                             [:MAX_VIEW_BYTES]})
+                                         "--src-prefix=a/", "--dst-prefix=b/", *([base] if base else []),
+                                         "--", ".", notebook_routes.NOTEBOOKS)[:MAX_VIEW_BYTES]
+                             + notebook_routes.git_diffs(run, ctx.root, base)})
 
     # -- the user's own git actions (gitwork.py): never offered to the model ------------------------------------------
 

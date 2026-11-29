@@ -239,6 +239,10 @@ cell its run number (`[7]`, or `[ ]` if it hasn't run). The bar says how many ce
   range, or by id) and for their outputs whole, with the images themselves, so it can look at a chart. A notebook too
   long to read at once is read as far as it fits, with the rest listed one line per cell for it to ask for. Its plain
   file tool refuses a notebook and points it at the notebook tool.
+- **Changes to a notebook are shown by cell**, in Review, in a change's card in the chat and in the Changes view: each
+  changed cell under a heading with its number and type (`cell 4 · code`), its source lines added and removed. A cell
+  added, deleted or moved is shown as that. Outputs are never shown in a diff: a changed output is one line
+  ("outputs: 3, cleared", "outputs changed").
 - **By keyboard** the cells are one Tab stop: Up and Down move between them (Home, End), Shift extends the cells
   picked, and Tab goes into the current cell's buttons. A click picks a cell (Shift-click, several). After a reload
   the tab comes back at the cell it was on.
