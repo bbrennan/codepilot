@@ -421,3 +421,23 @@ def test_review_and_the_chat_card_show_a_notebook_change_by_cell(page, server, s
     card.locator("summary").click()
     assert card.locator(".diff .hunk").first.inner_text().strip().endswith("cell 3 · code")
     assert card.locator(".diff .note").inner_text().strip() == "outputs: 1, cleared"
+
+
+def test_the_working_tree_diff_shows_a_notebook_by_cell_beside_another_file(page, server, session, git_repo):
+    import subprocess
+
+    write(server, sample())
+    subprocess.run(["git", "-C", str(server.repo), "add", "-A"], check=True)
+    subprocess.run(["git", "-C", str(server.repo), "commit", "-qm", "notebook"], check=True)
+    cells = sample()
+    cells[2]["source"] = "df.groupby('region').mean()"
+    write(server, cells)
+    (server.repo / "agent" / "core.py").write_text("def add(a, b):\n    return a + b\n")
+    open_app(page)
+    page.evaluate("openGitDiff()")
+    page.locator("#editor .diff .f", has_text="sales.ipynb").wait_for()
+    names = page.locator("#editor .diff .f").all_inner_texts()
+    assert names == ["agent/core.py", "sales.ipynb"]
+    hunk = page.locator("#editor .diff .hunk", has_text="cell 3 · code")
+    assert hunk.count() == 1
+    assert "output_type" not in page.locator("#editor .diff").inner_text()
