@@ -1043,3 +1043,6 @@ details.card.prop:has(.status.outdated), details.card.prop:has(.status.supersede
 .nb-cell:hover .nb-acts, .nb-cell:focus-within .nb-acts, .nb-cell.sel .nb-acts { opacity: 1; }
 .nb-note { padding: 24px 32px; color: var(--fg-2); font-size: var(--fs-body); }
 .nb-why b { color: var(--fg); }
+/* a switcher row's Delete (sessions.js): shown on the row under the mouse or the keys */
+.sess-opt .sess-del { visibility: hidden; flex: none; margin-left: 2px; }
+.sess-opt:hover .sess-del, .sess-opt.hi .sess-del { visibility: visible; }
