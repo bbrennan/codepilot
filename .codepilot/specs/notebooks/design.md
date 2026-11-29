@@ -64,14 +64,18 @@ Apply, Reject, Undo, auto-apply, Verify, turn checkpoints, "out of date" and the
 
 ## 2. `codepilot/notebook_tools.py` (new): the model's two tools
 
-- `read_notebook(path, cells="", outputs="summary")` → `notebook.reading`, clipped with `tools.clip`. With
-  `outputs="full"` the result is a `WithImages` carrying up to `images.MAX_PER_MESSAGE` images through `images.block`,
-  as `view_image` does. Its description ends with the run command (requirement 6.6): the configuration is fixed for the
+- `read_notebook(path, cells="", outputs="summary")` → `notebook.reading`, stopping at `tools.MAX_OUTPUT` itself (so
+  it can list what didn't fit). With `outputs="full"` the result is a `WithImages` carrying up to
+  `images.MAX_PER_MESSAGE` images through `images.block`, as `view_image` does. (Built: `images.block` refuses SVG, so
+  an SVG output is named in the text, not attached.) Its description ends with the run command (requirement 6.6): the configuration is fixed for the
   life of the server, so the tool list stays the same within a session.
 - `edit_notebook(path, action, cell="", source="", cells=None, reason="")`: reads the file, `splice`, `check`, then
   hands the two texts to the code that `propose_edit` runs today. So a newer edit of the same cell replaces the waiting
   one, auto-apply applies it and runs the quick check, and the model hears "Proposed change #12" or "Applied". On a
   path that doesn't exist, `insert` proposes a new file from `notebook.new` (old text empty, as for any new file).
+- Built: places that pick out tools by name needed the notebook tools beside the file tools. `read_notebook` in
+  `agent._file_steering` (a fileMatch steering doc loads when a notebook is read), the compaction summary's files
+  (`context.py`), and the chat's step words and read grouping (`steps.js`, the icon in `app.js`).
 - `tools.py` wiring: the two `Tool` entries in `build_tools`; `read_file` and the model's `propose_edit` raise
   `ToolError("… is a notebook: use read_notebook / edit_notebook")` first (one line each, in front of the function, not
   inside the path the notebook tool reuses); `unified_diff` asks `notebook.diff` when the path is a notebook, which

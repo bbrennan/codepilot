@@ -48,12 +48,18 @@ core; 5 and 6 stand on them and either can be left for later.
       JSON, labels read back; one that can't be read attached as text with why; a cell it doesn't have says so);
       tests/e2e/test_notebook_ui.py (Add to chat on a cell, Shift for several, the bar's and a picked cell's; Copy;
       ⌘L, not twice); tests/e2e/test_line_select_ui.py (unchanged)_
-- [ ] 2. codepilot reads cells, not JSON (`feature/notebook-read`)
+- [x] 2. codepilot reads cells, not JSON (`feature/notebook-read`)
   - Test first (unit): the reading's short forms; cells by number, range and id; full outputs with images; what
     didn't fit is listed; `read_file` refuses a notebook; the system prompt and tool list are stable.
   - `codepilot/notebook_tools.py` (new: `read_notebook`), `notebook.py` (`images`), `tools.py` (one `Tool` entry, one
     line in front of `read_file`); `docs/usage.md`, `docs/architecture.md`.
   - _Requirements: 2.1, 2.2, 2.3, 2.5_
+  - _Tests: tests/test_notebook_tools.py (cells, never base64; one, a range, an id, a number, and a cell it hasn't; full
+    outputs with the chart attached and an SVG named, not sent; no more images than a message holds; a long notebook
+    lists what didn't fit; refusals: not JSON, not a notebook, missing, outside the folder; `read_file` refuses a
+    notebook and names the tool; the explore sub-agent reads one and can't edit; the tool list and system prompt the
+    same before and after a turn; a fileMatch steering doc loads when a notebook is read; a summary names the
+    notebooks read); tests/e2e/test_notebook_ui.py (the step says which cells, and folds with other reads)_
 - [ ] 3. Diffs by cell (`feature/notebook-diff`)
   - [ ] 3.1 `notebook.diff`, and every proposal diff of a notebook
     - Test first (unit, Playwright): by id and without; added, deleted, moved; outputs as one line; fragments; the
