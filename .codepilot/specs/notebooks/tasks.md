@@ -114,13 +114,26 @@ core; 5 and 6 stand on them and either can be left for later.
       gains edit_notebook); tests/e2e/test_notebook_ui.py (the edit step's words and its place given to the change; a
       change applied in Review shows in the open notebook at the same place; one applied from its card; Open file
       opens the notebook at the change's cell)_
-- [ ] 5. You change cells (`feature/notebook-cells`)
+- [x] 5. You change cells (`feature/notebook-cells`)
   - Test first (unit, Playwright): edit and save one cell; the file's other bytes are equal; add, delete with Undo,
     move, clear; changed on disk asks; the draft survives a tab switch and a reload; a waiting change for another cell
     stays, one for this cell goes out of date.
   - `static/notebookedit.js` (new), `server.py` (one route), `notebook.py` (`move`, `clear`), `tabstate.js`, `a11y.js`,
     `app.css`; `docs/usage.md`.
   - _Requirements: 5.1, 5.2, 5.3, 5.4, 5.5, 5.6_
+  - _Tests: tests/test_notebook.py (move up and down swaps only the two cells, in five styles; the first can't go up,
+    the last down; clear one cell's outputs or all; a deleted cell put back byte for byte in four styles, and the only
+    cell); tests/test_notebook_routes.py (saving writes that cell only and answers the notebook, outputs cleared;
+    changed on disk is a 409, and force writes only that cell over the file as it is; add, delete, Undo to the byte,
+    move, clear one and all; a waiting change of codepilot's to another cell still applies, one to this cell goes out
+    of date and is named; five refusals write nothing; the hostile-input sweep); tests/e2e/test_notebook_edit_ui.py
+    (edit, ⌘S once and no other handler's save, every other byte equal, outputs gone, Escape back to the cell; Enter
+    edits, Done asks and keeps or discards; one cell at a time; ⌘L references the cell; add Markdown below opens it,
+    delete and Undo to the byte, move up and down, clear one and all; changed on disk says so without a redraw and
+    saving asks; the draft survives a tab switch and a reload; codepilot's waiting changes kept and outdated; the place
+    kept through a save; a disk check read before your save doesn't say the file changed, held back with page.route and
+    failing without the fix); tests/e2e/test_notebook_ui.py (the keyboard test with the new buttons, unchanged
+    otherwise)_
 - [ ] 6. Run the whole notebook (`feature/notebook-run`)
   - Test first (unit, Playwright with a fake `jupyter`): the command and its quoting; not found says what to install;
     the summary and the first failed cell in view; Ask codepilot on an error; unsaved edits ask first; the tool's

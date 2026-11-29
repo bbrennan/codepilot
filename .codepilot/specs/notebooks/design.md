@@ -169,6 +169,14 @@ A notebook tab is a file tab with a notebook view, as a Markdown file is a file 
 
 ## 5. `static/notebookedit.js` (new, task 5): your own changes
 
+(Built: Undo of a delete is a new splice action, `restore`, which puts the deleted cell's own text back after the cell
+before it: an `insert` would give it a new id and drop its outputs. A cell's buttons are a row over its top right
+corner: in a column, a short cell's lay under its neighbour's. ⌘S and Escape in the cell's editor are taken in the
+capture phase and stopped, so `app.js`'s ⌘S (the file's Save) never runs; ⌘L stays `app.js`'s and `selectionRef`
+answers the cell. Two races between the disk check and your writes were found and fixed: a check that read the file
+before your save says nothing, and a notebook read before your change, or while it's written, never replaces it.
+`checkDisk` asks the notebook first, so a cell being edited is marked even with unsaved text.)
+
 - Edit mounts the code editor in the cell. `editor.js`'s `mountEditor(host, tab, opts)` takes any host, allows one
   editor at a time, and reads its text, caret and top line from the `tab` it is given: a cell passes its own small
   object of that shape (its source as `content`, the notebook's language for highlighting), so `editor.js` stays the
