@@ -127,3 +127,53 @@ def test_cells_are_found_by_number_or_id():
     assert notebook.cell_at(nb, "c3").number == 4 and notebook.cell_at(nb, 2).id == "c1"
     with pytest.raises(NotebookError, match="no cell 6"):
         notebook.cell_at(nb, 6)
+
+
+# -- what codepilot reads (task 1.4; the tool comes in task 2) ---------------------------------------------------------
+
+
+def test_the_reading_is_each_cell_with_its_outputs_in_short():
+    text = notebook.reading(notebook.scan(nb_text(SAMPLE)))
+    assert text.startswith("Notebook: 5 cells, kernel Python 3 (python), format 4.5\n")
+    assert "[1] markdown · id m1\n   1  # Sales\n   2  Totals by région — £\n\n" in text  # (no empty last line)
+    assert "[2] code · id c1 · ran as [7]\n   1  df = load('sales.csv')\n   2  df.describe()\n" in text
+    assert "→ stdout:\n   loaded 12 rows" in text
+    assert "→ text/html as text:\n      a  b\n   0  1  2" in text  # a table read as its plain text
+    assert "→ image/png, 48 bytes (outputs='full' to look at it)" in text
+    assert "→ error KeyError: 'region'\n   KeyError Traceback\n   line 1" in text and "\x1b" not in text
+    assert "[5] code · id c4 · not run" in text and "→ application/vnd.jupyter.widget-view+json as text:" in text
+    assert PNG not in text
+
+
+def test_cells_are_asked_for_by_number_range_or_id():
+    nb = notebook.scan(nb_text(SAMPLE))
+    heads = lambda t: [ln for ln in t.split("\n") if ln.startswith("[")]  # noqa: E731
+    assert heads(notebook.reading(nb, "2")) == ["[2] code · id c1 · ran as [7]"]
+    assert [h[:3] for h in heads(notebook.reading(nb, "2-4"))] == ["[2]", "[3]", "[4]"]
+    assert [h[:3] for h in heads(notebook.reading(nb, "4-"))] == ["[4]", "[5]"]
+    assert heads(notebook.reading(nb, "c3")) == ["[4] code · id c3 · ran as [9]"]
+    assert "cell 4 below" in notebook.reading(nb, "c3") and "cells 2–4 below" in notebook.reading(nb, "2-4")
+    for bad in ("9", "6-8", "nope", "3-1"):
+        with pytest.raises(NotebookError, match="(no cell|no cells)"):
+            notebook.reading(nb, bad)
+
+
+def test_long_outputs_are_cut_in_short_and_whole_in_full():
+    long = code("p", count=1, outputs=[{"output_type": "stream", "name": "stdout", "text": [f"{i}\n" for i in range(50)]},
+                                       {"output_type": "error", "ename": "E", "evalue": "v", "traceback": list("abcdef")}])
+    nb = notebook.scan(nb_text([long]))
+    short, full = notebook.reading(nb), notebook.reading(nb, outputs="full")
+    assert "→ stdout (50 lines, first 5):\n   0\n   1\n   2\n   3\n   4\n→ error" in short
+    assert "→ error E: v  (last 3 of 6 frames)\n   d\n   e\n   f" in short
+    assert "   49" in full and "→ error E: v\n   a\n" in full
+
+
+def test_what_doesnt_fit_is_listed_one_line_each():
+    cells = [code([f"step_{i} = compute({i})\n", "x" * 300], count=i, cid=f"s{i}") for i in range(1, 41)]
+    text = notebook.reading(notebook.scan(nb_text(cells)), limit=3000)
+    assert len(text) < 3000 + 41 * 120
+    shown = [ln for ln in text.split("\n") if ln.startswith("[") and "·" in ln and "ran as" in ln]
+    listed = text.split("Not shown (")[1]
+    assert listed.startswith(f"{40 - len(shown)} cells; ask for them with cells, e.g. '{len(shown) + 1}-40'):")
+    assert f"[{len(shown) + 1}] code · id s{len(shown) + 1}: step_{len(shown) + 1} = compute({len(shown) + 1})" in listed
+    assert "[40] code · id s40: step_40 = compute(40)" in listed

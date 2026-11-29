@@ -296,3 +296,118 @@ def image(nb: Notebook, cell, n: int | None = None, attachment: str | None = Non
             if data:
                 return mime, data
     raise NotebookError("That output isn't an image.")
+
+
+# -- what codepilot reads ---------------------------------------------------------------------------------------------
+
+SHORT_LINES = 5  # an output's first lines in the short form
+FRAMES = 3  # an error's last frames in the short form
+
+
+def select(nb: Notebook, cells: str | int | None) -> list[Cell]:
+    """Cells by number ("4"), range ("3-5", either end may be left out) or id; all of them for None or ""."""
+    ref = "" if cells is None else str(cells).strip()
+    if not ref:
+        return list(nb.cells)
+    m = re.fullmatch(r"(\d*)\s*-\s*(\d*)", ref)
+    if m and (m.group(1) or m.group(2)):
+        a, b = int(m.group(1) or 1), int(m.group(2) or len(nb.cells))
+        if a > b or a < 1 or a > len(nb.cells):
+            raise NotebookError(f"There are no cells {ref} (the notebook has {len(nb.cells)}).")
+        return nb.cells[a - 1:min(b, len(nb.cells))]
+    return [cell_at(nb, ref)]
+
+
+def _size(n: int) -> str:
+    return f"{n / (1 << 20):.1f} MB" if n >= 1 << 20 else f"{max(1, round(n / 1024))} KB" if n >= 1024 else f"{n} bytes"
+
+
+def _lines(text: str, first: int | None) -> tuple[list[str], int]:
+    lines = text.rstrip("\n").split("\n") if text.strip() else []
+    return (lines if first is None else lines[:first]), len(lines)
+
+
+def _output_reading(out: dict, full: bool) -> list[str]:
+    kind, mime = output_kind(out)
+    data = out.get("data") if isinstance(out.get("data"), dict) else {}
+    if kind == "image":
+        size = image_size(mime, data[mime])
+        return [f"→ {mime}, {_size(size)}" + ("" if full else " (outputs='full' to look at it)")]
+    if kind == "error":
+        frames = [plain(str(t)).rstrip() for t in out.get("traceback") or [] if isinstance(t, str)]
+        head = f"→ error {out.get('ename', '')}: {plain(str(out.get('evalue', '')))}"
+        shown = frames if full else frames[-FRAMES:]
+        note = "" if full or len(frames) <= FRAMES else f"  (last {FRAMES} of {len(frames)} frames)"
+        return [head + note, *("   " + ln for f in shown for ln in f.split("\n"))]
+    if kind == "text" and out.get("output_type") == "stream":
+        text, label = plain(joined(out.get("text"))), f"→ {out.get('name', 'stdout')}"
+    else:  # a result: its plain text, whatever richer forms it has (HTML tables, widgets) named
+        text = plain(joined(data.get("text/plain")))
+        label = "→ " + (f"{mime} as text" if kind in ("html", "other") and mime else "result")
+    lines, total = _lines(text, None if full else SHORT_LINES)
+    if not lines:
+        return [label + " (no text)"]
+    more = "" if total == len(lines) else f" ({total} lines, first {len(lines)})"
+    return [label + more + ":", *("   " + ln for ln in lines)]
+
+
+def cell_reading(c: Cell, full: bool = False) -> str:
+    head = f"[{c.number}] {c.kind}" + (f" · id {c.id}" if c.id else "")
+    if c.kind == "code":
+        count = c.value.get("execution_count")
+        head += f" · ran as [{count}]" if isinstance(count, int) else " · not run"
+    src = c.source.removesuffix("\n").split("\n") if c.source else []
+    width = len(str(len(src)))
+    body = [f"   {i:>{width}}  {ln}" for i, ln in enumerate(src, 1)] or ["   (empty)"]
+    outs = c.value.get("outputs") if c.kind == "code" and isinstance(c.value.get("outputs"), list) else []
+    for o in outs:
+        if isinstance(o, dict):
+            body += _output_reading(o, full)
+    return "\n".join([head, *body])
+
+
+def outline(c: Cell) -> str:
+    """One line for a cell that wasn't read: enough to ask for it."""
+    first = next((ln.strip() for ln in c.source.split("\n") if ln.strip()), "")
+    return f"[{c.number}] {c.kind}" + (f" · id {c.id}" if c.id else "") + (f": {first[:80]}" if first else "")
+
+
+def reading(nb: Notebook, cells: str | int | None = None, outputs: str = "summary", limit: int = 40_000) -> str:
+    """The cells as codepilot reads them: source with line numbers, each output in a short form (never base64), and
+    when they don't all fit in `limit` characters, the rest one line each so it can ask for them."""
+    chosen = select(nb, cells)
+    full = outputs == "full"
+    head = (f"Notebook: {len(nb.cells)} cells, kernel {nb.kernel or 'unknown'} ({nb.language}), "
+            f"format {nb.nbformat}.{nb.nbformat_minor}" + ("" if len(chosen) == len(nb.cells) else
+                                                          (f"; cell {chosen[0].number} below" if len(chosen) == 1 else
+                                                           f"; cells {chosen[0].number}–{chosen[-1].number} below")))
+    parts, used, rest = [head], len(head), []
+    for c in chosen:
+        block = cell_reading(c, full)
+        if rest or used + len(block) + 2 > limit:
+            if not rest and used + 200 < limit and len(parts) == 1:  # even one cell is too long: as much as fits
+                parts.append(block[:limit - used - 120] + "\n   [... cut: ask for this cell's outputs less, or by line]")
+                used = limit
+                continue
+            rest.append(c)
+            continue
+        parts.append(block)
+        used += len(block) + 2
+    if rest:
+        parts.append(f"Not shown ({len(rest)} cells; ask for them with cells, e.g. '{rest[0].number}-{rest[-1].number}'):"
+                     + "".join("\n" + outline(c) for c in rest))
+    return "\n\n".join(parts)
+
+
+def attachment(text: str, start: int | None, end: int | None, limit: int) -> tuple[str, str]:
+    """A notebook @-referenced in a message (mentions.py): its reading, cells start to end when given, and the
+    attribute naming them. One that can't be read is attached as its text, after the reason."""
+    attrs = f' cells="{start}-{end}"' if start else ""
+    try:
+        nb = scan(text)
+    except NotebookError as exc:
+        return f"(not readable as a notebook: {exc})\n{text[:limit]}", ""
+    try:
+        return reading(nb, None if not start else str(start) if start == end else f"{start}-{end}", limit=limit), attrs
+    except NotebookError as exc:  # cells it doesn't have
+        return f"({exc})", attrs

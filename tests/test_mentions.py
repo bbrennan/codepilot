@@ -1,6 +1,8 @@
+from fakes import FakeLLM
+from nbmake import PNG, SAMPLE, nb_text
+
 from codepilot import mentions
 from codepilot.agent import Agent, history_events
-from fakes import FakeLLM
 
 
 def test_attachment_block_files_ranges_and_dirs(repo):
@@ -12,6 +14,32 @@ def test_attachment_block_files_ranges_and_dirs(repo):
     assert '<directory path="agent">\ncore.py\n</directory>' in block
     assert "nowhere" not in block
     assert mentions.attached_labels(block) == ["agent/core.py:2-2", "tests/test_core.py", "agent"]
+
+
+def test_a_notebook_is_attached_as_its_cells_and_a_range_means_cells(repo):
+    (repo / "a.ipynb").write_text(nb_text(SAMPLE))
+    root = repo.resolve()
+    block, labels = mentions.attachment_block(root, "see @a.ipynb and @a.ipynb:3-4 and @a.ipynb:2")
+    assert labels == ["a.ipynb", "a.ipynb:3-4", "a.ipynb:2-2"]
+    whole, cells, one = block.split("</file>")[:3]
+    assert '<file path="a.ipynb">' in whole and "[1] markdown · id m1" in whole and "[5] code · id c4" in whole
+    assert '<file path="a.ipynb" cells="3-4">' in cells and "[3] code · id c2" in cells and "[4] code" in cells
+    assert "[2] code" not in cells and "[5] code" not in cells
+    assert '<file path="a.ipynb" cells="2-2">' in one and "[2] code · id c1" in one
+    assert PNG not in block and '"cell_type"' not in block  # the cells, never the JSON
+    assert mentions.attached_labels(block) == labels
+
+
+def test_a_notebook_that_cant_be_read_is_attached_as_its_text_with_why(repo):
+    (repo / "bad.ipynb").write_text("{ not json\n")
+    block, labels = mentions.attachment_block(repo.resolve(), "@bad.ipynb")
+    assert labels == ["bad.ipynb"] and "It isn't JSON (line 1" in block and "{ not json" in block
+
+
+def test_cells_a_notebook_doesnt_have_say_so_without_its_json(repo):
+    (repo / "a.ipynb").write_text(nb_text(SAMPLE))
+    block, _ = mentions.attachment_block(repo.resolve(), "@a.ipynb:9")
+    assert "There's no cell 9 (the notebook has 5)" in block and '"cell_type"' not in block
 
 
 def test_mentions_stay_inside_workspace(repo, tmp_path):

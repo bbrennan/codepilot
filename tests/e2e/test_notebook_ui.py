@@ -284,3 +284,53 @@ def test_the_notebook_tab_is_a_file_tab_reload_and_tree_open_it_once(page, serve
                                                          "nbformat_minor": 5}))
     page.click("#fReload")
     cell(page, 1).locator("h1", has_text="Reloaded").wait_for()
+
+
+# -- task 1.4: referencing cells ----------------------------------------------------------------------------------------
+
+
+def message(page):
+    return page.input_value("#input")
+
+
+def test_add_to_chat_on_a_cell_puts_its_number_in_the_message_box(page, server, session):
+    write(server, sample())
+    open_app(page)
+    open_nb(page)
+    cell(page, 4).hover()
+    cell(page, 4).locator("[data-nb-add]").click()
+    assert message(page) == "@sales.ipynb:4 "
+    page.fill("#input", "")
+    cell(page, 3).locator(".nb-rail").click()
+    cell(page, 5).locator(".nb-rail").click(modifiers=["Shift"])  # several: Shift extends
+    assert page.locator("#nbCells .nb-cell.sel").evaluate_all("(cs) => cs.map((c) => c.dataset.cell)") == ["3", "4", "5"]
+    page.click("#fAdd")
+    assert message(page) == "@sales.ipynb:3-5 "
+    page.fill("#input", "")
+    cell(page, 4).locator("[data-nb-add]").click()  # (a cell of the picked ones: all of them)
+    assert message(page) == "@sales.ipynb:3-5 "
+
+
+def test_copy_on_a_cell_copies_its_source(page, server, session):
+    write(server, sample())
+    open_app(page)
+    open_nb(page)
+    cell(page, 2).hover()
+    cell(page, 2).locator("[data-nb-copy]").click()
+    page.locator(".toast", has_text="Copied the cell's source").wait_for()
+    assert page.evaluate("navigator.clipboard.readText()") == "import pandas as pd\ndf = pd.read_csv('sales.csv')"
+
+
+def test_cmd_l_on_a_cell_references_it_as_add_to_chat_does(page, server, session):
+    write(server, sample())
+    open_app(page)
+    open_nb(page)
+    cell(page, 1).focus()
+    page.keyboard.press("ArrowDown")
+    page.keyboard.press("ArrowDown")
+    page.keyboard.press("ArrowDown")
+    page.keyboard.press("ControlOrMeta+l")
+    assert message(page) == "@sales.ipynb:4 "
+    assert page.evaluate("document.activeElement.id") == "input"
+    page.keyboard.press("ControlOrMeta+l")  # (again: not added twice)
+    assert message(page) == "@sales.ipynb:4 "

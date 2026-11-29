@@ -86,9 +86,10 @@ document.addEventListener("keydown", (e) => {
 });
 
 // The lines selected in the file being shown, as a path and a range (":5-10"), or null: no lines, Edit mode, a tab
-// that isn't a file (the Review tab's sel is a change's id), or a file @ can't reach.
+// that isn't a file (the Review tab's sel is a change's id), or a file @ can't reach. A notebook's are cells.
 function selectionRef() {
   const tab = linesTab(), sel = tab?.sel;
+  if (!tab) return notebookRef(); // notebookview.js: a notebook's picked cells (":4", ":3-5")
   if (!sel || tab.global || tab.readonly) return null;
   return { path: tab.path, lines: `:${sel.a}${sel.b !== sel.a ? "-" + sel.b : ""}` };
 }

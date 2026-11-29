@@ -229,6 +229,11 @@ cell its run number (`[7]`, or `[ ]` if it hasn't run). The bar says how many ce
   notebook says why (not JSON, a merge conflict, a format older than 4) and offers the JSON.
 - **When the file changes on disk** (Jupyter saving, git, a change of codepilot's applied), the notebook redraws with
   the cell that was at the top still at the top.
+- **Referencing cells.** Each cell has **Add to chat**, which puts `@notebook.ipynb:4` (its number) in the message
+  box, `:3-5` for cells picked with Shift, and **Copy** for its source. ⌘L does the same for the cells picked.
+  `@notebook.ipynb` attaches the notebook as codepilot reads it (each cell's source, and its outputs in short: the
+  first lines of text, an error's last frames, an image's type and size), never its JSON; `@notebook.ipynb:3-5`
+  attaches cells 3 to 5.
 - **By keyboard** the cells are one Tab stop: Up and Down move between them (Home, End), Shift extends the cells
   picked, and Tab goes into the current cell's buttons. A click picks a cell (Shift-click, several). After a reload
   the tab comes back at the cell it was on.
