@@ -264,6 +264,15 @@ cell its run number (`[7]`, or `[ ]` if it hasn't run). The bar says how many ce
   a cell the notebook isn't redrawn under you: it says "changed on disk". An unsaved cell is kept when you switch tabs
   and when the page reloads (the tab shows ● as for any unsaved file). A change of codepilot's waiting for another cell
   still applies after you save; one waiting for the cell you changed goes out of date, and a notice says so.
+- **Run all** in the bar runs the whole notebook with your own Jupyter, in a new terminal named for it, which you can
+  watch and stop with Ctrl+C: `jupyter nbconvert --to notebook --execute --inplace --allow-errors <notebook>` (set
+  `CODEPILOT_NOTEBOOK_RUN_CMD` for another; see [configuration.md](configuration.md)). Every cell runs, and a cell that
+  fails keeps its error. When the run has written the file, the notebook redraws with the new outputs, says how many
+  cells ran and how many failed, and brings the first failed cell into view. A cell being edited is saved first (Run
+  all asks) and closed. If the command's program isn't installed, Run all says what to install instead of failing in
+  the terminal. An error offers **Ask codepilot**, which puts the cell's reference and a question in the message box.
+  There's no live kernel: one cell can't be run on its own, and nothing is kept between runs. codepilot is told the
+  same command, so it can run a notebook through its command tool, which asks you first as for any command.
 - **Changes to a notebook are shown by cell**, in Review, in a change's card in the chat and in the Changes view: each
   changed cell under a heading with its number and type (`cell 4 · code`), its source lines added and removed. A cell
   added, deleted or moved is shown as that. Outputs are never shown in a diff: a changed output is one line

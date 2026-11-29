@@ -138,8 +138,9 @@ function nbMenu(tab, n, x, y) {
 
 $("#editor").addEventListener("click", (e) => {
   const tab = activeFileTab(); if (!tab?.nb || !e.target.closest("#editor")) return;
-  const b = e.target.closest("[data-nb-edit], [data-nb-menu], [data-nb-save], [data-nb-done], #nbClearAll");
+  const b = e.target.closest("[data-nb-edit], [data-nb-menu], [data-nb-save], [data-nb-done], #nbClearAll, #nbRunAll");
   if (!b) return;
+  if (b.id === "nbRunAll") return nbRunAll(tab); // notebookrun.js
   if (b.id === "nbClearAll") return nbAction(tab, null, "clear");
   if (b.dataset.nbSave != null) return nbSaveCell(tab);
   if (b.dataset.nbDone != null) return nbLeave(tab);

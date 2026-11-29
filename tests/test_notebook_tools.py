@@ -396,3 +396,46 @@ def test_preview_replace_leaves_a_notebook_out_and_names_it(ctx, repo):
     assert {"path": "a.ipynb", "why": "a notebook: change its cells in the notebook"} in p.skipped
     none = replace.plan(ctx, replace.Query("nothing-matches-this"), "x")
     assert not none.skipped  # (named only when it holds a match)
+
+
+# -- task 6: Run all ----------------------------------------------------------------------------------------------------
+
+DEFAULT_RUN = "jupyter nbconvert --to notebook --execute --inplace --allow-errors"
+
+
+def test_the_run_command_is_jupyters_unless_set(monkeypatch):
+    from codepilot.config import Config
+
+    monkeypatch.delenv("CODEPILOT_NOTEBOOK_RUN_CMD", raising=False)
+    assert Config.from_env().notebook_run_cmd == DEFAULT_RUN
+    monkeypatch.setenv("CODEPILOT_NOTEBOOK_RUN_CMD", "papermill --log-output")
+    assert Config.from_env().notebook_run_cmd == "papermill --log-output"
+
+
+def test_codepilot_is_told_the_run_command_in_the_tool_it_reads_notebooks_with(cfg):
+    from dataclasses import replace
+
+    tool = {t.name: t for t in build_tools(replace(cfg, notebook_run_cmd="nbrun --all"))}["read_notebook"]
+    assert tool.description.endswith("To run a whole notebook, use run_command with: nbrun --all <path>")
+
+
+def test_the_page_is_told_the_command_and_whether_its_program_is_there(cfg, store, repo, tmp_path, monkeypatch):
+    import os
+    from dataclasses import replace
+
+    from starlette.testclient import TestClient
+
+    from codepilot.server import create_app
+
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    client = TestClient(create_app(replace(cfg, notebook_run_cmd="fakejupyter nbconvert --execute"), store,
+                                   Agent(cfg, store, llm=FakeLLM([]))))
+    h = {"X-Codepilot": "1"}
+    sid = client.post("/api/sessions", json={"repo": str(repo)}, headers=h).json()["id"]
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}/usr/bin:/bin")
+    info = client.get(f"/api/sessions/{sid}/workspace", headers=h).json()["notebook_run"]
+    assert info == {"command": "fakejupyter nbconvert --execute", "program": "fakejupyter", "found": False}
+    (bin_dir / "fakejupyter").write_text("#!/bin/sh\n")
+    (bin_dir / "fakejupyter").chmod(0o755)
+    assert client.get(f"/api/sessions/{sid}/workspace", headers=h).json()["notebook_run"]["found"] is True

@@ -193,7 +193,14 @@ before your save says nothing, and a notebook read before your change, or while 
 - Nothing waits for the command to end. The notebook redraws when the file changes (requirement 1.7), and the summary
   ("23 cells ran, 1 failed") is read from the notebook: cells with a run number, cells with an error output.
 - `--allow-errors` is in the default so that a failing cell's error is saved in the notebook and shown in its cell.
-  Without it nbconvert stops and writes nothing.
+  Without it nbconvert stops and writes nothing. (Checked with real nbconvert 7.17.2: so it does, exit 1. With it,
+  **every cell runs, including those after the failing one**, exit 0, unlike Jupyter's own Run All, which stops at the
+  error. nbconvert also rewrites the file in its own layout, keeping ids, and writes each cell's timing into its
+  metadata, so every cell shows as changed in git; `--NotebookClient.record_timing=False` leaves that out.
+  requirements.md fixes the default, so it's documented, not added.)
+- Built: in a new `static/notebookrun.js`. The page asks `workspace_info` again when `notebook_run` isn't known yet or
+  wasn't found (a click before the answer, Jupyter installed since). `notebook_run` also names the `program`. A cell
+  being edited is saved first if Run all is told to, then closed: the notebook isn't redrawn under an edited cell.
 
 ## Decisions
 

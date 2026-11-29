@@ -870,7 +870,8 @@ def build_tools(cfg: Config) -> list[Tool]:
         Tool("read_notebook", "Read a Jupyter notebook (.ipynb) as cells: each cell's number, id, type and source, and "
              "its outputs in short (the first lines of text, an error's last frames, an image's type and size). "
              "`cells` picks some: a number '4', a range '3-5' or an id. outputs='full' gives those cells' outputs "
-             "whole, with their images attached so you can look at a chart.",
+             "whole, with their images attached so you can look at a chart. To run a whole notebook, use run_command "
+             f"with: {cfg.notebook_run_cmd} <path>",
              _obj({"path": s, "cells": {**s, "description": "e.g. '4', '3-5', '7-' or a cell id; empty for all"},
                    "outputs": {"type": "string", "enum": ["summary", "full"]}}, ["path"]),
              notebook_tools.read_notebook),

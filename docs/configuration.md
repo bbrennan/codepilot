@@ -110,6 +110,7 @@ tiers and the default repo, for compatibility with an older internal tool.
 | `CODEPILOT_DAILY_BUDGET` | none | Daily spending cap in USD, across all sessions. A notice comes at 80%. At the cap, the turn stops before its next model call, and **Continue anyway today** lifts it until midnight |
 | `CODEPILOT_DEPS_CHECK` | `1` | Package guard: look up packages a command installs or a change adds on PyPI, npm or crates.io. Only the package name is sent. `0` turns it off |
 | `CODEPILOT_VERIFY_TIMEOUT` | `600` | Seconds a verification may take in total (tests plus analysers) |
+| `CODEPILOT_NOTEBOOK_RUN_CMD` | `jupyter nbconvert --to notebook --execute --inplace --allow-errors` | A notebook's **Run all**, and what codepilot is told to run a notebook with: the notebook's path is added, quoted for the shell, and it runs in a terminal. The default needs `nbconvert` and `ipykernel` where your notebook's Python is. Every cell runs, even after one fails (its error is saved in its cell); without `--allow-errors` nbconvert stops at the error and writes nothing. nbconvert also records each cell's timing in its metadata, so every cell shows as changed in git; add `--NotebookClient.record_timing=False` to leave it out |
 | `CODEPILOT_TERMINAL` | `1` | Enable terminals (local shells; see [security.md](security.md#the-terminal)) |
 
 ## App
