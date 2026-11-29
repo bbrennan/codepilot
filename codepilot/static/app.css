@@ -478,9 +478,19 @@ kbd { font: var(--fs-sm) var(--mono); padding: 1px 6px; border: 1px solid var(--
 .msg.assistant h3 { font-size: var(--fs-body); margin: .9em 0 .3em; }
 .msg.assistant ul, .msg.assistant ol { padding-left: 1.3em; margin: .3em 0; }
 .msg.assistant li { margin: .15em 0; }
-.msg.assistant pre { background: var(--bg-0); border: 1px solid var(--line); border-radius: var(--r-md); padding: 10px 12px; overflow: auto; font: var(--fs-ui)/1.55 var(--mono); position: relative; }
-.msg.assistant pre .copy { position: absolute; top: 6px; right: 6px; opacity: 0; }
-.msg.assistant pre:hover .copy { opacity: 1; }
+/* Code blocks from md(): in a reply and in the second-opinion card alike */
+:is(.msg.assistant, .card.advisor .md) pre { background: var(--bg-0); border: 1px solid var(--line); border-radius: var(--r-md); padding: 10px 12px; overflow: auto; font: var(--fs-ui)/1.55 var(--mono); position: relative; }
+:is(.msg.assistant, .card.advisor .md) pre .copy { position: absolute; top: 6px; right: 6px; opacity: 0; }
+:is(.msg.assistant, .card.advisor .md) pre:is(:hover, :focus-within) .copy { opacity: 1; }
+/* The fence's language, as written, left of Copy: in a band above the code, so neither covers a long first line */
+:is(.msg.assistant, .card.advisor .md) pre[data-lang]:not([data-lang=""]) { padding-top: 32px; }
+:is(.msg.assistant, .card.advisor .md) pre[data-lang]:not([data-lang=""])::before { content: attr(data-lang); position: absolute; top: 6px; right: 34px; height: 22px; line-height: 22px; padding: 0 4px; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--faint); background: var(--bg-0); font: var(--fs-xs)/22px var(--sans); border-radius: var(--r-sm); pointer-events: none; }
+/* A reply's Copy: at its end, where you are once you've read it, inside its own bottom margin; shown on hover or focus */
+.reply-actions { display: flex; justify-content: flex-end; margin: 2px 0 -8px; opacity: 0; pointer-events: none; }
+.msg.assistant:is(:hover, :focus-within) > .reply-actions { opacity: 1; pointer-events: auto; }
+.reply-actions button { border: 1px solid var(--line-2); background: var(--bg-2); color: var(--muted); width: 26px; height: 24px; border-radius: var(--r-md); display: grid; place-items: center; cursor: pointer; box-shadow: var(--shadow); }
+.reply-actions button:hover { background: var(--bg-4); color: var(--fg); }
+.reply-actions svg { width: 13px; height: 13px; }
 .msg.assistant :not(pre) > code { background: var(--bg-3); border: 1px solid var(--line); border-radius: var(--r-sm); padding: 0 4px; font: var(--fs-ui) var(--mono); }
 a.loc { color: var(--accent); cursor: pointer; text-decoration: none; }
 a.loc:hover { text-decoration: underline; }

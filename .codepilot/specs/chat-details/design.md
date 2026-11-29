@@ -33,15 +33,29 @@ Three small scripts, each loaded after `app.js`; `app.js` gets one call or one a
 
 ## 2. `static/replies.js` (new): copy a reply, name a code block
 
-- The source: `app.js` keeps a reply's Markdown on its element. Two one-line changes: in `endText()`
-  `if (curText) curText._src = curBuf;` and in the `assistant` case of `render()` `el._src = ev.text`.
-- `replies.js` adds, on `mouseover` or `focusin` of a `.msg.assistant` that has none, a `.msg-actions` strip with one
-  button (`aria-label="Copy reply"`, `title="Copy reply"`), using the user message's strip styles; `.msg.assistant`
-  gets `position: relative`. The click calls `copyText(el._src, "reply")`. A reply still streaming has no `_src` yet
-  and so no button.
-- `md()` (app.js:1224) writes the fence's language on the block: `<pre data-lang="${esc(lang)}">`, and the existing
-  copy button gets `aria-label="Copy code"`. CSS shows it: `pre[data-lang]:not([data-lang=""])::before { content:
-  attr(data-lang); … }` at the top right, left of Copy, in `--faint` at `--fs-xs`. No script needed for the label.
+- **When.** A streamed reply is redrawn on every chunk (`curText.innerHTML = md(curBuf)`), so nothing added before it
+  ends survives, and a reply with no link or code block has nothing to focus, so a button added on hover or focus
+  could never be reached by Tab. The button is added when the reply is **complete**: `app.js` calls
+  `replyDone(el, src)` from `endText()` (`if (curText) replyDone(curText, curBuf)`) and from the `assistant` case
+  (`replyDone(add(…), ev.text)`). It keeps the source on the element (`el._src`) and appends a `.reply-actions` strip
+  with one button (`aria-label` and `title` "Copy reply"). CSS shows it on hover and on focus inside the reply.
+- **The text** is the same live and after a reload: the `text` chunks joined, against the stored `assistant` event.
+  A stopped reply is stored with `_(stopped)_` (`agent.py`), and the live view appends the same, so Copy includes it
+  both ways: it tells whoever reads the copy that the reply was cut off.
+- **Where.** At the reply's end, right-aligned, in the flow, mostly inside the reply's own bottom margin (about 18px a reply).
+  At the top right, like the user message's strip, it is off screen once you've read a long reply, and on a reply that
+  starts with a code block it sits over that block's Copy and language label.
+- **Not the class `copy`.** `chatClick` treats any `.copy` as a code block's button and reads the `code` beside it.
+  The reply's button is `.reply-copy`, its click delegated on the document, so it works wherever a reply is drawn.
+  (Replies are never filed under a step in Progress: `taskcard.js` files tool steps and `steps.js` moves only
+  thinking. Progress binds `chatClick` too, so code blocks' Copy works there.)
+- **The code button** goes through `copyText(code, "code")`: it wrote to the clipboard with no fallback and said
+  "Copied" when that failed. It gets `aria-label="Copy code"`.
+- **The language label.** `md()` writes the fence's first word, as written (`py` stays `py`), escaped:
+  `<pre data-lang="…">`, empty when there is none. CSS draws it with `attr(data-lang)` at the top right, left of
+  Copy, in `--faint` at `--fs-xs`, on the code's background. `md()` is also the second-opinion card's renderer
+  (`advisor`) and `renderDoc`'s fallback when the vendored parser is missing; the code-block styles, which sat under
+  `.msg.assistant`, now cover the card too (`:is(.msg.assistant, .card.advisor .md) pre`).
 
 ## 3. `static/memoryview.js` (new): Memory in folding sections
 
@@ -82,8 +96,12 @@ re-render (`state.notesDraft`, already there). Paths go through `tilde()` and th
   toolbar, the line numbers, below the last line and outside the window; clearing; a reload; the listbox; ⌘L puts
   `@long.py:5-10` in the box once and focuses it, and the sent message attaches those lines; ⌘L with nothing
   selected, on the Review tab and in Edit mode only focuses; the palette's command; the gutter's tooltip (1.x).
-- `tests/e2e/test_copy_ui.py`: hover a reply, Copy, the clipboard holds the Markdown with its fence; Tab reaches the
-  button; a `python` block shows "python" and a block with no language shows nothing; the two names (2.x).
+- `tests/e2e/test_reply_copy_ui.py` (new; `test_copy_ui.py` is about wording, not the clipboard): hover a reply,
+  Copy, the clipboard holds the Markdown with its fence, live and after a reload; Tab reaches the button on a reply
+  with nothing else to focus; no button while streaming; a stopped reply; each reply of a turn with steps; the label
+  as written, escaped, and nothing without one; the code button copies only the code, through `copyText`'s fallback;
+  the second-opinion card; where the button sits on an 80-line reply and replies with code first, alone and last,
+  with the chat at its narrowest, overlapping nothing; the two names (2.x).
 - `tests/e2e/test_memory_view_ui.py` (new): the first-use open and folded sections with their counts; fold Notes,
   reload, it is still folded; type in Notes, fold and unfold, the draft is there; the notes path starts with `~` and
   its box is no wider than the sidebar (3.x).

@@ -1177,7 +1177,7 @@ async function refreshUsage() { if (state.sid) renderUsage(await api(`/api/sessi
 
 // ---------------------------------------------------------------- chat rendering
 let curText = null, curThink = null, curBuf = "";
-function endText() { curText = null; curThink = null; curBuf = ""; }
+function endText() { if (curText) replyDone(curText, curBuf); curText = null; curThink = null; curBuf = ""; } // replies.js: Copy, once complete
 let stickToBottom = true, snappedTop = 0; // where following last put the view
 function scrollEnd(force) {
   const t = $("#transcript");
@@ -1239,10 +1239,10 @@ function md(src) {
   const parts = String(src).split(/```/);
   parts.forEach((part, i) => {
     if (i % 2) {
-      const nl = part.indexOf("\n"); const lang = nl >= 0 ? part.slice(0, nl).trim() : ""; const code = nl >= 0 ? part.slice(nl + 1) : part;
+      const nl = part.indexOf("\n"); const lang = nl >= 0 ? part.slice(0, nl).trim().split(/\s+/)[0] : ""; /* the first word, as written */ const code = nl >= 0 ? part.slice(nl + 1) : part;
       let html = esc(code);
       if (window.hljs && lang && hljs.getLanguage(lang)) { try { html = hljs.highlight(code, { language: lang, ignoreIllegals: true }).value; } catch { /* keep plain */ } }
-      out.push(`<pre><button class="icon-btn sm copy" title="Copy">${icon("copy")}</button><code>${html}</code></pre>`); return;
+      out.push(`<pre data-lang="${esc(lang)}"><button class="icon-btn sm copy" title="Copy code" aria-label="Copy code">${icon("copy")}</button><code>${html}</code></pre>`); return;
     }
     let list = null;
     for (const line of esc(part).split("\n")) {
@@ -1347,7 +1347,7 @@ function render(ev, replay) {
     case "advisor": endText(); add(`<details class="card advisor" open><summary>${icon("sparkle")}Second opinion from ${esc(shortModel(ev.model))}</summary><div class="md">${md(ev.text)}</div></details>`); break;
     case "attached_images": add(`<div class="img-row">${ev.images.map((im) => `<a href="${esc(im.url)}" target="_blank" rel="noopener" title="${esc(im.source && im.source !== "pasted" ? im.source : "Open full size")}"><img src="${esc(im.url)}" alt="attached image" loading="lazy"></a>`).join("")}</div>`); break;
     case "attached": add(`<div class="attached">${ev.paths.map((p) => `<span data-path="${esc(p.split(":")[0])}" data-line="${esc(p.split(":")[1]?.split("-")[0] || "")}">${icon("file")} ${esc(p)}</span>`).join("")}</div>`); break;
-    case "assistant": endText(); add(`<div class="msg assistant">${md(ev.text)}</div>`); break;
+    case "assistant": endText(); replyDone(add(`<div class="msg assistant">${md(ev.text)}</div>`), ev.text); break;
     case "skill": add(`<div class="skill-chip">${icon("sparkle")}skill: ${esc(ev.name)}</div>`); break;
     case "steering": endText(); add(`<div class="skill-chip steer-chip" title="Steering docs codepilot loaded for this">${icon("compass")}steering: ${esc(ev.names.join(", "))}${ev.file ? ` · for ${esc(ev.file)}` : ""}</div>`); break;
     case "text":
@@ -1468,7 +1468,7 @@ function chatClick(e) {
   const po = e.target.closest("[data-prop-open]"); if (po) { e.preventDefault(); openProposal(po.dataset.propOpen); return; }
   const so = e.target.closest("[data-spec-open]"); if (so) { openSpec(so.dataset.specOpen); return; }
   const cp = e.target.closest(".copy");
-  if (cp) { navigator.clipboard?.writeText(cp.parentElement.querySelector("code").innerText); toast("Copied"); }
+  if (cp) copyText(cp.parentElement.querySelector("code").innerText, "code");
 }
 $("#transcript").addEventListener("click", chatClick);
 $("#progressList").addEventListener("click", chatClick);

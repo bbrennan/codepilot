@@ -248,6 +248,13 @@ Write as you would to a colleague. Be specific about the goal and what "done" lo
 Referenced files (or line ranges) are attached to your message automatically, so the assistant doesn't
 have to go looking. Paths in its answers (`src/app.py:42`) are links that open the file at that line.
 
+**Copy a reply:** hover over a reply (or Tab to it) and press the copy button at its end. You get the reply's
+Markdown as codepilot wrote it, code fences and all, ready for a PR description or another prompt; the same
+after a reload. A reply you stopped keeps its `_(stopped)_` at the end. One reply is one block of the
+assistant's words: in a turn with steps, each block between steps is its own reply with its own Copy. A
+code block names its language at its top right, as the reply wrote it (`py` stays `py`), beside its own Copy,
+which copies only the code.
+
 **Commands:** type `/` for a menu of commands and skills. Commands act in the app straight away, with no
 model call:
 
