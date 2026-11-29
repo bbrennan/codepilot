@@ -13,6 +13,8 @@ import time
 from collections.abc import Sequence
 from pathlib import Path
 
+from . import notebook
+
 # @path, @path:12-40, or @"a path/with spaces.png" (the composer quotes paths that have spaces)
 MENTION = re.compile(r'(?<![\w@`])@(?:"([^"\n]+)"|([\w.\-/~]+))(?::(\d+)(?:-(\d+))?)?')
 PER_FILE_CHARS = 40_000
@@ -83,10 +85,14 @@ def attachment_block(root: Path | None, text: str, added: Sequence[Path] = ()) -
                 parts.append(f'<file path="{rel}">(binary file not attached)</file>')
                 labels.append(label)
                 continue
-            lines = raw.decode(errors="replace").splitlines()
-            start = max(1, m["start"] or 1)
-            end = min(len(lines), m["end"] or len(lines))
-            body = "\n".join(f"{n:>5}  {lines[n - 1]}" for n in range(start, end + 1))
+            if notebook.is_notebook(path):  # its cells as codepilot reads them (notebook.py), never its JSON
+                body, attrs = notebook.attachment(raw.decode(errors="replace"), m["start"], m["end"], PER_FILE_CHARS)
+            else:
+                lines = raw.decode(errors="replace").splitlines()
+                start = max(1, m["start"] or 1)
+                end = min(len(lines), m["end"] or len(lines))
+                body = "\n".join(f"{n:>5}  {lines[n - 1]}" for n in range(start, end + 1))
+                attrs = f' lines="{start}-{end}"' if m["start"] else ""
             if len(body) > PER_FILE_CHARS:
                 body = body[:PER_FILE_CHARS] + "\n[... truncated; use read_file for the rest ...]"
             if total + len(body) > TOTAL_CHARS:
@@ -94,7 +100,6 @@ def attachment_block(root: Path | None, text: str, added: Sequence[Path] = ()) -
                 labels.append(label + " (skipped)")
                 continue
             total += len(body)
-            attrs = f' lines="{start}-{end}"' if m["start"] else ""
             parts.append(f'<file path="{rel}"{attrs}>\n{body}\n</file>')
         labels.append(label)
     parts.append("</attached_files>")
@@ -104,7 +109,7 @@ def attachment_block(root: Path | None, text: str, added: Sequence[Path] = ()) -
 def attached_labels(block: str) -> list[str]:
     """Recover display labels from a stored attachment block."""
     out = []
-    for m in re.finditer(r'<(?:file|directory) path="([^"]+)"(?: lines="([^"]+)")?', block):
+    for m in re.finditer(r'<(?:file|directory) path="([^"]+)"(?: (?:lines|cells)="([^"]+)")?', block):
         out.append(m.group(1) + (f":{m.group(2)}" if m.group(2) else ""))
     return out
 

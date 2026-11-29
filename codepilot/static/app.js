@@ -386,6 +386,7 @@ async function checkDisk() {
         if (!disk.warned.has(tab.path + m)) { disk.warned.add(tab.path + m); toast(`${tab.path} changed on disk. Your unsaved edits are kept; saving will ask before overwriting.`); }
         continue;
       }
+      if (tab.nb) { await reloadNotebook(tab); continue; } // notebookview.js: its cells, the place kept
       const f = await api(`/api/sessions/${state.sid}/files?path=${encodeURIComponent(tab.path)}`).catch(() => null);
       if (!f || f.content == null) continue;
       Object.assign(tab, { content: f.content, mtime: f.mtime, encoding: f.encoding }, tab.editing ? { draft: f.content } : {});
@@ -599,6 +600,7 @@ function bindWelcome() {
 // file tab
 async function openFile(path, line, view) { // view: "preview" opens Markdown rendered; otherwise it opens as raw text
   if (!state.sid || !state.workspace) return toast("Open a folder first.", true);
+  if (isNotebook(path)) return openNotebook(path, line, view); // notebookview.js: its cells, and line is a cell
   const id = "file:" + path;
   const existing = state.tabs.find((t) => t.id === id);
   if (existing && existing.content != null) { if (view) { existing.view = view; if (view === "preview" && existing.editing) existing.editPreview = true; } existing.flash = line || null; if (line) { existing.sel = null; existing.topLine = jumpTop(line); } state.active = id; renderEditor(); return; }
@@ -622,6 +624,7 @@ function highlight(text, path) {
 }
 function renderFileTab(tab) {
   if (tab.editing) return renderEditTab(tab);
+  if (tab.nb && (tab.view !== "json" || tab.tooLarge)) return renderNotebookTab(tab); // notebookview.js
   if (isMarkdown(tab.path) && tab.view === "preview") return renderDocTab(tab); // raw text by default, like VS Code
   const lines = tab.content.split("\n");
   if (lines.length > 1 && lines[lines.length - 1] === "") lines.pop();
@@ -632,7 +635,7 @@ function renderFileTab(tab) {
       <span class="spacer"></span><span class="muted ed-count">${selLabel ? selLabel.replace("lines", "L").replace("line", "L") : lines.length === 1 ? "1 line" : lines.length + " lines"}</span>
       <button class="btn" id="fAdd" title="Reference in chat">${icon("at")}${lbl(sel ? "Add lines" : "Add to chat")}</button>
       <button class="btn" id="fAsk" title="Ask codepilot about this file">${icon("sparkle")}${lbl("Ask")}</button>
-      ${isMarkdown(tab.path) ? viewSwitch("source") : ""}
+      ${isMarkdown(tab.path) ? viewSwitch("source") : tab.nb ? notebookSwitch("json") : ""}
       ${tab.readonly ? `<span class="muted" title="Edit it in its own tool's folder">read-only</span>` : tab.encoding ? "" : `<button class="btn" id="fEdit" title="Edit this file">${icon("edit")}${lbl("Edit")}</button>`}
       <button class="btn ghost" id="fCopy" title="Copy path (right-click a file for more)">${icon("copy")}</button>
       <button class="btn ghost" id="fReload" title="Reload from disk">${icon("refresh")}</button></div>${encodingNote(tab)}
@@ -683,7 +686,14 @@ function renderDoc(src, baseDir) {
   const fm = text.match(/^---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/);
   const body = fm ? text.slice(fm[0].length) : text;
   if (!docParser || !window.DOMPurify) return md(body); // vendor scripts missing: basic rendering
-  const html = DOMPurify.sanitize(docParser.parse(body), { FORBID_TAGS: ["style", "form", "button", "textarea", "select"], FORBID_ATTR: ["style"] });
+  const wrap = cleanDocHtml(docParser.parse(body), baseDir);
+  if (fm) wrap.insertAdjacentHTML("afterbegin", `<div class="front-matter"><span>front matter</span><pre>${esc(fm[1])}</pre></div>`);
+  return wrap.innerHTML;
+}
+// HTML as the preview draws it, cleaned (DOMPurify must be there: callers check), in a detached element. Also a
+// notebook's HTML outputs (notebookview.js), so they're drawn by exactly the same rules.
+function cleanDocHtml(dirty, baseDir) {
+  const html = DOMPurify.sanitize(dirty, { FORBID_TAGS: ["style", "form", "button", "textarea", "select"], FORBID_ATTR: ["style"] });
   const wrap = document.createElement("div");
   wrap.innerHTML = html;
   const seen = new Map();
@@ -706,8 +716,7 @@ function renderDoc(src, baseDir) {
     if (lang === "mermaid") { const div = document.createElement("div"); div.className = "mermaid-block"; div.dataset.src = code.textContent; code.parentElement.replaceWith(div); return; }
     if (window.hljs && lang && hljs.getLanguage(lang)) { try { code.innerHTML = hljs.highlight(code.textContent, { language: lang, ignoreIllegals: true }).value; } catch { /* plain */ } }
   });
-  if (fm) wrap.insertAdjacentHTML("afterbegin", `<div class="front-matter"><span>front matter</span><pre>${esc(fm[1])}</pre></div>`);
-  return wrap.innerHTML;
+  return wrap;
 }
 let mermaidReady = null;
 function loadScript(src) { return new Promise((res, rej) => { const el = document.createElement("script"); el.src = src; el.onload = res; el.onerror = () => rej(new Error(`couldn't load ${src}`)); document.head.appendChild(el); }); }
