@@ -385,3 +385,39 @@ def test_a_notebook_read_says_which_cells_and_folds_with_other_reads(page, serve
     steps = page.evaluate(STEPS)
     assert steps[0] == "Read 2 files"  # (one notebook twice, and a file: the group's words)
     assert "Read sales.ipynb cells 3-5" in steps and "Read sales.ipynb with its outputs" in steps
+
+
+# -- task 3: diffs by cell --------------------------------------------------------------------------------------------
+
+
+def a_cell_change(server, session):
+    """A change waiting for review that rewrites cell 3's source and clears its output, as edit_notebook makes one."""
+    from codepilot import notebook
+
+    write(server, sample())
+    text = (server.repo / "sales.ipynb").read_text()
+    c = notebook.scan(text).cells[2]
+    old = text[c.span[0]:c.span[1]]
+    new = json.dumps({**c.value, "source": "df.groupby('region').mean()", "outputs": [], "execution_count": None},
+                     indent=1)
+    return server.store.add_proposal(session.id, "sales.ipynb", old, new, "mean, not sum")
+
+
+def test_review_and_the_chat_card_show_a_notebook_change_by_cell(page, server, session):
+    p = a_cell_change(server, session)
+    open_app(page)
+    page.evaluate("openReview()")
+    diff = page.locator(".review .diff")
+    diff.wait_for()
+    assert diff.locator(".hunk").first.inner_text().strip().endswith("cell 3 · code")
+    assert [t.strip() for t in diff.locator(".dl.d .code, .dl.a .code").all_inner_texts()] == [
+        "df.groupby('region').sum()", "df.groupby('region').mean()"]
+    assert diff.locator(".note").inner_text().strip() == "outputs: 1, cleared"
+    assert "output_type" not in diff.inner_text() and "North" not in diff.inner_text()
+    # the same change's card in the chat
+    page.evaluate("""async (id) => { const d = await api(`/api/sessions/${state.sid}`);
+      render({ type: 'proposal', proposal: d.proposals.find((x) => x.id === id) }); }""", p.id)
+    card = page.locator(f"#transcript .card.prop[data-prop='{p.id}']")
+    card.locator("summary").click()
+    assert card.locator(".diff .hunk").first.inner_text().strip().endswith("cell 3 · code")
+    assert card.locator(".diff .note").inner_text().strip() == "outputs: 1, cleared"

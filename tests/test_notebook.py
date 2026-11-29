@@ -177,3 +177,98 @@ def test_what_doesnt_fit_is_listed_one_line_each():
     assert listed.startswith(f"{40 - len(shown)} cells; ask for them with cells, e.g. '{len(shown) + 1}-40'):")
     assert f"[{len(shown) + 1}] code · id s{len(shown) + 1}: step_{len(shown) + 1} = compute({len(shown) + 1})" in listed
     assert "[40] code · id s40: step_40 = compute(40)" in listed
+
+
+# -- task 3: diffs by cell -------------------------------------------------------------------------------------------
+
+
+def text_of(cells, **style):
+    return nb_text(cells, **style)
+
+
+def lines_of(d):
+    return d.rstrip("\n").split("\n")
+
+
+BASE = [md("# Title", cid="m1"), code(["a = 1\n", "b = 2\n", "c = 3"], count=1, cid="c1", outputs=[
+    {"output_type": "stream", "name": "stdout", "text": "x\n"}, {"output_type": "stream", "name": "stdout", "text": "y\n"},
+    {"output_type": "stream", "name": "stdout", "text": "z\n"}]), code("print(b)", count=2, cid="c2"), md("End", cid="m2")]
+
+
+def changed(cells, i, **kv):
+    out = json.loads(json.dumps(cells))
+    out[i].update(kv)
+    return out
+
+
+def test_a_changed_cell_is_one_hunk_under_its_number_and_type_and_outputs_are_one_line():
+    after = changed(BASE, 1, source=["a = 1\n", "b = 20\n", "c = 3"], outputs=[], execution_count=None)
+    d = notebook.diff("n.ipynb", text_of(BASE), text_of(after))
+    assert lines_of(d) == ["--- a/n.ipynb", "+++ b/n.ipynb", "@@ -1,3 +1,3 @@ cell 2 · code", " a = 1", "-b = 2",
+                           "+b = 20", " c = 3", "\\ outputs: 3, cleared"]
+
+
+def test_outputs_and_run_numbers_never_show_their_content():
+    after = changed(BASE, 1, outputs=[{"output_type": "stream", "name": "stdout", "text": "new\n"}], execution_count=5)
+    d = notebook.diff("n.ipynb", text_of(BASE), text_of(after))
+    assert lines_of(d)[2:] == ["@@ -0,0 +0,0 @@ cell 2 · code", "\\ outputs changed, run [1] → [5]"]
+    assert "new" not in d and '"output_type"' not in d
+
+
+@pytest.mark.parametrize("ids", [True, False])
+def test_added_deleted_and_moved_cells_are_shown_as_that(ids):
+    def strip(cells):
+        out = json.loads(json.dumps(cells))
+        for c in out:
+            c.pop("id", None)
+        return out
+
+    base = BASE if ids else strip(BASE)
+    added = base[:2] + [md(["New\n", "words"], cid="n1" if ids else None)] + base[2:]
+    d = notebook.diff("n.ipynb", text_of(base, minor=5 if ids else 4), text_of(added, minor=5 if ids else 4))
+    assert lines_of(d)[2:] == ["@@ -0,0 +1,2 @@ cell 3 · markdown · added", "+New", "+words"]
+    gone = base[:1] + base[2:]
+    d = notebook.diff("n.ipynb", text_of(base), text_of(gone))
+    assert lines_of(d)[2:] == ["@@ -1,3 +0,0 @@ cell 2 · code · deleted", "-a = 1", "-b = 2", "-c = 3"]
+    moved = [base[0], base[2], base[1], base[3]]
+    d = notebook.diff("n.ipynb", text_of(base), text_of(moved))
+    assert lines_of(d)[2:] in (["@@ -0,0 +0,0 @@ cell 2 · code · moved from 3"],
+                               ["@@ -0,0 +0,0 @@ cell 3 · code · moved from 2"])
+
+
+def test_nothing_changed_is_no_diff_and_formatting_alone_is_said_once():
+    assert notebook.diff("n.ipynb", text_of(BASE), text_of(BASE)) == ""
+    d = notebook.diff("n.ipynb", text_of(BASE), text_of(BASE, indent=2))
+    assert lines_of(d)[2:] == ["@@ -0,0 +0,0 @@ notebook", "\\ only the file's formatting changed"]
+
+
+def test_a_new_notebook_and_a_deleted_one_are_all_added_or_all_deleted():
+    d = notebook.diff("n.ipynb", "", text_of(BASE[:2]))
+    assert lines_of(d)[2:5] == ["@@ -0,0 +1,1 @@ cell 1 · markdown · added", "+# Title",
+                                "@@ -0,0 +1,3 @@ cell 2 · code · added"]
+    d = notebook.diff("n.ipynb", text_of(BASE[:1]), "")
+    assert lines_of(d)[2:] == ["@@ -1,1 +0,0 @@ cell 1 · markdown · deleted", "-# Title"]
+
+
+def test_the_notebooks_own_metadata_is_one_line():
+    after = text_of(BASE).replace('"name": "python3"', '"name": "python3.12"')
+    d = notebook.diff("n.ipynb", text_of(BASE), after)
+    assert lines_of(d)[2:] == ["@@ -0,0 +0,0 @@ notebook", "\\ metadata changed"]
+
+
+def test_fragments_a_proposal_keeps_are_diffed_by_cell_too():
+    text = text_of(BASE)
+    nb = notebook.scan(text)
+    a, b = nb.cells[1].span
+    old = text[a:b]
+    new = old.replace('"b = 2\\n"', '"b = 20\\n"')
+    d = notebook.diff("n.ipynb", old, new)
+    assert lines_of(d)[2:5] == ["@@ -1,3 +1,3 @@ cell c1 · code", " a = 1", "-b = 2"]
+    two = old + ",\n" + json.dumps(md("Inserted", cid="z9"))
+    d = notebook.diff("n.ipynb", old, two)
+    assert lines_of(d)[2:] == ["@@ -0,0 +1,1 @@ cell z9 · markdown · added", "+Inserted"]
+
+
+def test_what_isnt_a_notebook_or_a_cell_is_diffed_as_text():
+    d = notebook.diff("n.ipynb", '{"cells": [', '{"cells": [1')
+    assert d == "--- a/n.ipynb\n+++ b/n.ipynb\n@@ -1 +1 @@\n-{\"cells\": [\n+{\"cells\": [1\n"

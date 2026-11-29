@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import difflib
 import errno
 import fnmatch
 import json
@@ -761,12 +760,8 @@ def _not_a_notebook(path: str, how: str) -> None:
 
 
 def unified_diff(rel: str, before: str, after: str) -> str:
-    def lines(text: str) -> list[str]:
-        # Terminate every line so a missing final newline can't glue a - line to the next + line. Shown in "\n": a
-        # change keeps the file's line endings, so "\r" would only add noise to every line.
-        return [ln if ln.endswith("\n") else ln + "\n" for ln in textfile.lf(text).splitlines(keepends=True)]
-
-    return "".join(difflib.unified_diff(lines(before), lines(after), fromfile=f"a/{rel}", tofile=f"b/{rel}"))
+    """Every proposal's diff is made here: a notebook's by cell (notebook.py), any other file's as text."""
+    return notebook.diff(rel, before, after) if notebook.is_notebook(rel) else textfile.unified(rel, before, after)
 
 
 def proposal_view(proposal, diff: str) -> dict:

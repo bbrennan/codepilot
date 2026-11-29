@@ -14,6 +14,8 @@ import re
 from dataclasses import dataclass, field
 from json.decoder import scanstring
 
+from . import textfile
+
 SUFFIX = ".ipynb"
 MAX_BYTES = 50 << 20  # a notebook larger than this isn't opened as one
 MAX_OUTPUT_CHARS = 200_000  # an output's text or HTML in the view, before it's cut
@@ -426,3 +428,152 @@ def images(nb: Notebook, cells: str | int | None = None) -> list[tuple[int, int,
                 if data:
                     found.append((c.number, n, mime, data))
     return found
+
+
+# -- diffs by cell ----------------------------------------------------------------------------------------------------
+
+_CELL_KEYS = ("source", "outputs", "execution_count", "id")
+
+
+def _sides(text: str) -> tuple[list[dict], dict | None] | None:
+    """A side of a diff as cells: (cells, the notebook's own fields, or None for a fragment), or None if it's neither
+    a notebook nor cells. A proposal keeps fragments: one cell's JSON, or cells with the commas between them."""
+    if not text.strip():
+        return [], {}
+    try:
+        nb = scan(text)
+        top = json.loads(text[_ws(text, 1 if text.startswith("﻿") else 0):])
+        return [c.value for c in nb.cells], {k: v for k, v in top.items() if k != "cells"}
+    except (NotebookError, ValueError):
+        pass
+    try:
+        values = json.loads("[" + text.strip().strip(",").strip() + "]")
+    except ValueError:
+        return None
+    if values and all(isinstance(v, dict) and isinstance(v.get("cell_type"), str) for v in values):
+        return values, None
+    return None
+
+
+def _key(cell: dict) -> tuple[str, str]:
+    return str(cell.get("cell_type", "")), joined(cell.get("source", ""))
+
+
+def _pairs(old: list[dict], new: list[dict]) -> list[tuple[str, int | None, int | None]]:
+    """What became of each cell, in the new order (a deleted one where it was): ("same" | "changed" | "moved", i, j),
+    ("added", None, j), ("deleted", i, None). By id when every cell has one, else by type and source in order."""
+    import difflib
+
+    ids_old = [c.get("id") for c in old]
+    ids_new = [c.get("id") for c in new]
+    events: list[tuple[float, tuple]] = []
+    if old and new and all(isinstance(i, str) for i in ids_old + ids_new):
+        where_old = {cid: i for i, cid in enumerate(ids_old)}
+        common_old = [cid for cid in ids_old if cid in set(ids_new)]
+        common_new = [cid for cid in ids_new if cid in where_old]
+        sm = difflib.SequenceMatcher(None, common_old, common_new, autojunk=False)
+        in_order = {common_new[b.b + k] for b in sm.get_matching_blocks() for k in range(b.size)}
+        for j, cid in enumerate(ids_new):
+            if cid not in where_old:
+                events.append((j, ("added", None, j)))
+            else:
+                i = where_old[cid]
+                events.append((j, ("same" if old[i] == new[j] else "changed", i, j) if cid in in_order
+                               else ("moved", i, j)))
+        placed = {cid: j for j, cid in enumerate(ids_new)}
+        for i, cid in enumerate(ids_old):
+            if cid not in placed:
+                before = next((placed[ids_old[k]] for k in range(i - 1, -1, -1) if ids_old[k] in placed), -1)
+                events.append((before + 0.5, ("deleted", i, None)))
+        return [e for _, e in sorted(events, key=lambda e: e[0])]
+    sm = difflib.SequenceMatcher(None, [_key(c) for c in old], [_key(c) for c in new], autojunk=False)
+    added, deleted = [], []
+    for op, a1, a2, b1, b2 in sm.get_opcodes():
+        if op == "equal":
+            events += [(b1 + k, ("same" if old[a1 + k] == new[b1 + k] else "changed", a1 + k, b1 + k))
+                       for k in range(a2 - a1)]
+            continue
+        n = min(a2 - a1, b2 - b1) if op == "replace" else 0
+        for k in range(n):  # cells in the same place, of the same type: changed; else one gone and one new
+            if old[a1 + k].get("cell_type") == new[b1 + k].get("cell_type"):
+                events.append((b1 + k, ("changed", a1 + k, b1 + k)))
+            else:
+                deleted.append((a1 + k, b1 + k - 0.5))
+                added.append(b1 + k)
+        deleted += [(i, b1 + n - 0.5) for i in range(a1 + n, a2)]
+        added += list(range(b1 + n, b2))
+    for i, at in list(deleted):  # one gone here and the same one new there: moved
+        j = next((j for j in added if _key(new[j]) == _key(old[i])), None)
+        if j is not None:
+            added.remove(j)
+            deleted.remove((i, at))
+            events.append((j, ("moved", i, j)))
+    events += [(j, ("added", None, j)) for j in added] + [(at, ("deleted", i, None)) for i, at in deleted]
+    return [e for _, e in sorted(events, key=lambda e: e[0])]
+
+
+def _notes(o: dict, n: dict) -> list[str]:
+    """What changed in a cell besides its source, one line each: outputs and run number never shown, only said."""
+    notes = []
+    outs_o = o.get("outputs") if isinstance(o.get("outputs"), list) else []
+    outs_n = n.get("outputs") if isinstance(n.get("outputs"), list) else []
+    run_o, run_n = o.get("execution_count"), n.get("execution_count")
+    cleared = outs_o and not outs_n
+    said = f"outputs: {len(outs_o)}, cleared" if cleared else "outputs changed" if outs_o != outs_n else ""
+    if run_o != run_n and not (cleared and run_n is None):
+        said += (", " if said else "") + f"run [{run_o if run_o is not None else ' '}] → [{run_n if run_n is not None else ' '}]"
+    if said:
+        notes.append(said)
+    if {k: v for k, v in o.items() if k not in _CELL_KEYS} != {k: v for k, v in n.items() if k not in _CELL_KEYS}:
+        notes.append("cell metadata changed")
+    return notes
+
+
+def _src_lines(source: str) -> list[str]:
+    return source.splitlines()
+
+
+def diff(rel: str, before: str, after: str) -> str:
+    """A notebook's change by cell (requirement 3): each changed cell's source lines under a heading with its number and
+    type, an added, deleted or moved cell shown as that, and outputs only said, in one line ("outputs: 3, cleared").
+    Either side may be a whole notebook, cells (a proposal's fragment) or empty (a new file). A side that's none of
+    these is diffed as text. The format is the unified diff every view already draws (diff.js)."""
+    import difflib
+
+    a, b = _sides(before), _sides(after)
+    if a is None or b is None:
+        return textfile.unified(rel, before, after)
+    (old, top_o), (new, top_n) = a, b
+    numbered = top_o is not None and top_n is not None
+
+    def head(cells: list[dict], i: int) -> str:
+        c = cells[i]
+        name = str(i + 1) if numbered else (str(c["id"]) if isinstance(c.get("id"), str) else "")
+        return f"cell {name} · {c.get('cell_type', '')}".replace("cell  ·", "cell ·")
+
+    out: list[str] = []
+    for kind, i, j in _pairs(old, new):
+        if kind == "same":
+            continue
+        if kind == "added":
+            src = _src_lines(joined(new[j].get("source", "")))
+            out += [f"@@ -0,0 +1,{len(src)} @@ {head(new, j)} · added", *("+" + s for s in src)]
+            continue
+        if kind == "deleted":
+            src = _src_lines(joined(old[i].get("source", "")))
+            out += [f"@@ -1,{len(src)} +0,0 @@ {head(old, i)} · deleted", *("-" + s for s in src)]
+            continue
+        heading = head(new, j) + (f" · moved from {i + 1}" if kind == "moved" and numbered else
+                                  " · moved" if kind == "moved" else "")
+        src_o, src_n = _src_lines(joined(old[i].get("source", ""))), _src_lines(joined(new[j].get("source", "")))
+        hunks = [ln + (f" {heading}" if ln.startswith("@@") else "")
+                 for ln in list(difflib.unified_diff(src_o, src_n, n=3, lineterm=""))[2:]]
+        notes = _notes(old[i], new[j])
+        if not hunks and (notes or kind == "moved"):
+            hunks = [f"@@ -0,0 +0,0 @@ {heading}"]
+        out += hunks + ["\\ " + note for note in notes]
+    if numbered and top_o and top_n and top_o != top_n:
+        out += ["@@ -0,0 +0,0 @@ notebook", "\\ metadata changed"]
+    if not out and numbered and before != after and before.strip() and after.strip():
+        out += ["@@ -0,0 +0,0 @@ notebook", "\\ only the file's formatting changed"]
+    return f"--- a/{rel}\n+++ b/{rel}\n" + "\n".join(out) + "\n" if out else ""
