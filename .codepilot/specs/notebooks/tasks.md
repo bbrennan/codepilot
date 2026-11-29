@@ -134,10 +134,17 @@ core; 5 and 6 stand on them and either can be left for later.
     kept through a save; a disk check read before your save doesn't say the file changed, held back with page.route and
     failing without the fix); tests/e2e/test_notebook_ui.py (the keyboard test with the new buttons, unchanged
     otherwise)_
-- [ ] 6. Run the whole notebook (`feature/notebook-run`)
+- [x] 6. Run the whole notebook (`feature/notebook-run`)
   - Test first (unit, Playwright with a fake `jupyter`): the command and its quoting; not found says what to install;
     the summary and the first failed cell in view; Ask codepilot on an error; unsaved edits ask first; the tool's
     description names the command.
   - `config.py`, `server.py` (`workspace_info` wiring), `notebook_tools.py`, `notebookview.js`;
     `docs/configuration.md`, `docs/usage.md`.
   - _Requirements: 6.1, 6.2, 6.3, 6.4, 6.5, 6.6_
+  - _Tests: tests/test_notebook_tools.py (the command's default and CODEPILOT_NOTEBOOK_RUN_CMD; read_notebook's
+    description ends with it; the page told the command, its program, and whether it's found, with a fake program put
+    on PATH); tests/e2e/test_notebook_run_ui.py (with a fake `jupyter` that writes outputs and an error as nbconvert
+    does: the command typed into a terminal named for the notebook, a path with a space quoted; the summary and the
+    first failed cell in view; not installed says what to install and opens no terminal; unsaved edits saved first, or
+    nothing runs; Ask codepilot on an error); the default command checked against real nbconvert 7.17.2 by hand: with
+    --allow-errors every cell runs and the error is saved, exit 0; without it nothing is written, exit 1_
