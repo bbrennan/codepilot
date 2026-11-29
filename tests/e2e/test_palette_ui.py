@@ -289,7 +289,7 @@ def test_shortcuts_beside_commands_are_written_by_keyLabel(page, server, session
     listed(page)
     shown = dict(zip(page.locator("#paletteList [role=option]:has(kbd) .n").all_text_contents(),
                      page.locator("#paletteList [role=option] kbd").all_text_contents()))
-    for title, combo in {"Toggle sidebar": "mod+b", "Toggle bottom panel": "mod+j", "Focus chat": "mod+l",
+    for title, combo in {"Toggle sidebar": "mod+b", "Toggle bottom panel": "mod+j", "Focus chat, adding selected lines": "mod+l",
                          "Close Tab": "alt+w"}.items():
         assert shown[title] == key_label(page, combo), title
 
@@ -435,7 +435,7 @@ def test_focus_chat_from_the_palette_leaves_focus_in_the_message_box_with_nothin
     open_app(page)
     open_files(page, "agent/core.py")
     open_palette(page, ">focus chat")
-    assert listed(page) == ["Focus chat"]
+    assert listed(page) == ["Focus chat, adding selected lines"]
     page.keyboard.press("Enter")
     page.wait_for_function("() => document.activeElement === document.querySelector('#input')")
     page.wait_for_timeout(300)
