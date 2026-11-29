@@ -93,8 +93,11 @@ function mountEditor(host, tab, opts) {
   });
   // The top line by place.js's own arithmetic, as the view does it (a 20px line, 6px above the first), once the first
   // layout has measured the lines. Not scrollIntoView: that lines up a character's box, a few px inside its line.
-  view.requestMeasure({ read: () => null, write: () => showLine(view.scrollDOM, tab.topLine) });
-  view.scrollDOM.addEventListener("scroll", () => { tab.topLine = topLine(view.scrollDOM); });
+  // seen: the top line drawn when the tab's place was last brought up to date, and kept: that place (see destroy).
+  let seen = null, kept = null;
+  const synced = () => { seen = topLine(view.scrollDOM); kept = tab.topLine; };
+  view.requestMeasure({ read: () => null, write: () => { showLine(view.scrollDOM, tab.topLine); synced(); } });
+  trackPlace(tab, view.scrollDOM, synced);
   const handle = editorShown = tab.ed = {
     tab,
     text: () => view.state.doc.toString(),
@@ -115,6 +118,11 @@ function mountEditor(host, tab, opts) {
     editable: () => !view.state.readOnly,
     focus: () => view.focus(),
     destroy() {
+      // The place as drawn now, while it still can be read: a scroll in this frame (go to line, then a tab switched
+      // straight away) has no event yet, and its event will find the editor gone. Only a scroll since the last update
+      // counts (before the first, nothing was drawn), and not if the tab has been sent somewhere else since (a jump).
+      const now = view.scrollDOM.isConnected && seen !== null ? topLine(view.scrollDOM) : seen;
+      if (now !== seen && tab.topLine === kept) tab.topLine = now;
       if (editorShown === handle) editorShown = null;
       if (tab.ed === handle) tab.ed = null;
       view.destroy();
