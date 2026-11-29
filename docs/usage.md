@@ -238,7 +238,11 @@ Write as you would to a colleague. Be specific about the goal and what "done" lo
 - Type `@` and pick a file from the autocomplete: `@src/billing/invoice.py`
 - Reference lines: `@src/billing/invoice.py:40-80`
 - Drag a file or folder from the Explorer into the message box.
-- In an open file, click line numbers (shift-click for a range), then **Add lines**.
+- In an open file, select the lines you mean: drag over the code (or double-click a word, triple-click a line), or
+  click a line number and shift-click another for a range. The toolbar shows them ("L 5–10"); **Add lines** or ⌘L
+  puts the reference in the message box (`@src/app.py:5-10`). Copy still copies the text you selected. Lines you
+  dragged over clear with a click in the code or Esc; lines chosen from the numbers stay until you click their number
+  again, and both come back with the tab after a reload.
 - Right-click any file for **Add to chat**, **Copy relative/absolute path** and **Copy @reference**.
 
 Referenced files (or line ranges) are attached to your message automatically, so the assistant doesn't
@@ -723,7 +727,7 @@ key.
 | ⇧⌘P | Commands (⌘P, then `>`) |
 | ⌘B | Toggle sidebar |
 | ⌘J | Toggle bottom panel |
-| ⌘L | Focus chat |
+| ⌘L | Focus chat, adding the lines selected in the open file (in Edit mode, only focus) |
 | F6 / Shift+F6 | Next / previous pane: sidebar, editor, bottom panel, chat (those shown) |
 | ⌘C (Explorer) | Copy the focused file's or folder's path |
 | F2 / Delete or ⌘⌫ (Explorer) | Rename / delete the focused file or folder |

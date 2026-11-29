@@ -242,9 +242,9 @@ registerCommand({ id: "view.panel", title: "Toggle bottom panel", keys: "mod+j",
   run: () => toggle("no-panel") });
 registerCommand({ id: "view.chat", title: "Toggle chat", icon: "chat", run: () => toggle("no-chat") });
 registerCommand({ id: "view.theme", title: "Toggle theme", icon: "theme", run: () => $("#themeBtn").click() });
-// (as ⌘L, app.js)
-registerCommand({ id: "chat.focus", title: "Focus chat", keys: "mod+l", icon: "chat",
-  run: () => { ide.classList.remove("no-chat"); input.focus(); } });
+// (⌘L runs the same function: linesel.js, which loads after this)
+registerCommand({ id: "chat.focus", title: "Focus chat, adding selected lines", keys: "mod+l", icon: "chat",
+  run: () => focusChat() });
 registerCommands("views", () => $$("#activitybar button[data-view]").filter((b) => !b.hidden).map((b) => ({
   title: `Show ${b.title.split(":")[0]}`, icon: b.dataset.icon, detail: "View", run: () => setView(b.dataset.view) })));
 registerCommands("menu.file", () => palMenu(fileMenuItems().filter((it) => it.run !== openPalette), "File"));

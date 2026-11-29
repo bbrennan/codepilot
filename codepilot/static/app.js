@@ -578,7 +578,7 @@ function welcomeHtml() {
     <div class="link" id="wFind">${icon("search")}Go to file…</div>
     ${recent ? `<h3>Recent sessions</h3>${recent}` : ""}
     <h3>Shortcuts</h3>
-    <div class="kbd-grid"><kbd>${keyLabel("ctrl+`")}</kbd><span>Terminal</span><kbd>${keyLabel("mod+p")}</kbd><span>Go to file</span><kbd>${keyLabel("mod+b")}</kbd><span>Toggle sidebar</span><kbd>${keyLabel("mod+j")}</kbd><span>Toggle bottom panel</span><kbd>${keyLabel("mod+l")}</kbd><span>Focus chat</span><kbd>${keyLabel("alt+w")}</kbd><span>Close tab</span><kbd>@</kbd><span>Reference a file in chat</span></div>
+    <div class="kbd-grid"><kbd>${keyLabel("ctrl+`")}</kbd><span>Terminal</span><kbd>${keyLabel("mod+p")}</kbd><span>Go to file</span><kbd>${keyLabel("mod+b")}</kbd><span>Toggle sidebar</span><kbd>${keyLabel("mod+j")}</kbd><span>Toggle bottom panel</span><kbd>${keyLabel("mod+l")}</kbd><span>Focus chat, adding selected lines</span><kbd>${keyLabel("alt+w")}</kbd><span>Close tab</span><kbd>@</kbd><span>Reference a file in chat</span></div>
   </div></div>`;
 }
 function bindWelcome() {
@@ -629,7 +629,7 @@ function renderFileTab(tab) {
       <button class="btn ghost" id="fCopy" title="Copy path (right-click a file for more)">${icon("copy")}</button>
       <button class="btn ghost" id="fReload" title="Reload from disk">${icon("refresh")}</button></div>${encodingNote(tab)}
     <div class="ed-scroll" id="edScroll"><div class="code-view">
-      <div class="gutter" id="gutter">${lines.map((_, i) => `<div data-ln="${i + 1}" class="${sel && i + 1 >= sel.a && i + 1 <= sel.b ? "sel" : ""}">${i + 1}</div>`).join("")}</div>
+      <div class="gutter" id="gutter" title="Click to reference this line in chat; Shift-click for a range">${lines.map((_, i) => `<div data-ln="${i + 1}" class="${sel && i + 1 >= sel.a && i + 1 <= sel.b ? "sel" : ""}">${i + 1}</div>`).join("")}</div>
       <div class="code-wrap" id="codeWrap"><pre><code>${highlight(lines.join("\n"), tab.path)}</code></pre></div></div></div>`;
   const wrap = $("#codeWrap");
   const addHl = (a, b, cls) => wrap.insertAdjacentHTML("afterbegin", `<div class="line-hl ${cls}" style="top:${6 + (a - 1) * 20}px;height:${(b - a + 1) * 20}px"></div>`);
@@ -642,8 +642,9 @@ function renderFileTab(tab) {
     else tab.sel = tab.sel && tab.sel.a === ln && tab.sel.b === ln ? null : { a: ln, b: ln };
     tab.flash = null; const st = $("#edScroll").scrollTop; renderFileTab(tab); $("#edScroll").scrollTop = st;
   };
-  const ref = () => tab.path + (tab.sel ? `:${tab.sel.a}${tab.sel.b !== tab.sel.a ? "-" + tab.sel.b : ""}` : "");
-  $("#fAdd").onclick = () => insertRef(ref());
+  const range = () => (tab.sel ? `:${tab.sel.a}${tab.sel.b !== tab.sel.a ? "-" + tab.sel.b : ""}` : "");
+  const ref = () => tab.path + range();
+  $("#fAdd").onclick = () => insertRef(tab.path, range());
   $("#fCopy").onclick = () => copyText(ref());
   $(".crumbs").title = "Right-click for path options";
   $(".crumbs").oncontextmenu = (e) => { e.preventDefault(); showMenu(e.clientX, e.clientY, pathMenu(tab.path, false)); };
@@ -1792,15 +1793,16 @@ function resetHistory() { hist.idx = null; }
 const input = $("#input");
 function autosize() { input.style.height = "auto"; input.style.height = input.scrollHeight + "px"; } // capped by CSS max-height
 function setInput(text) { input.value = text; autosize(); input.focus(); ide.classList.remove("no-chat"); }
-// @path, quoted when the path has spaces or other characters a bare reference can't hold.
-const refText = (path) => "@" + (/^[\w.\-/~]+$/.test(path) ? path : `"${path}"`);
-function insertRef(path) {
+// @path, quoted when the path has spaces or other characters a bare reference can't hold. Lines (":5-10") go after
+// the quotes, where mentions.py reads them: inside, they'd be part of a file name that doesn't exist.
+const refText = (path, lines = "") => "@" + (/^[\w.\-/~]+$/.test(path) ? path : `"${path}"`) + lines;
+function insertRef(path, lines = "") {
   ide.classList.remove("no-chat");
   const pos = input.selectionStart ?? input.value.length;
   const before = input.value.slice(0, pos), after = input.value.slice(pos);
   const pad = before && !/\s$/.test(before) ? " " : "";
-  input.value = before + pad + refText(path) + " " + after;
-  const caret = (before + pad + refText(path) + " ").length;
+  input.value = before + pad + refText(path, lines) + " " + after;
+  const caret = (before + pad + refText(path, lines) + " ").length;
   input.focus(); input.setSelectionRange(caret, caret); autosize();
 }
 let mention = { open: false, items: [], idx: 0, start: 0 };
@@ -2692,7 +2694,7 @@ document.addEventListener("keydown", (e) => {
   else if (mod && e.key.toLowerCase() === "p") { e.preventDefault(); openPalette(); }
   else if (mod && e.key.toLowerCase() === "b") { e.preventDefault(); toggleSidebar(); }
   else if (mod && e.key.toLowerCase() === "j") { e.preventDefault(); toggle("no-panel"); }
-  else if (mod && e.key.toLowerCase() === "l") { e.preventDefault(); ide.classList.remove("no-chat"); input.focus(); }
+  else if (mod && e.key.toLowerCase() === "l") { e.preventDefault(); focusChat(); } // linesel.js: with the selected lines
   else if (e.altKey && e.code === "KeyW") { e.preventDefault(); if (state.active) closeTab(state.active); }
   else if (mod && e.key === "Enter" && state.approval) { e.preventDefault(); decideApproval(true); }
   else if (mod && e.key === "." && state.streams.has(state.sid)) { e.preventDefault(); $("#stopBtn").click(); }
