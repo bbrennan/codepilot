@@ -46,7 +46,10 @@ Apply, Reject, Undo, auto-apply, Verify, turn checkpoints, "out of date" and the
     (to `[]`) and `execution_count` (to `null`), are rewritten. `source` is written the way it was: a list of lines if
     it was a list, one string if it was a string, at the cell's indentation, non-ASCII as characters.
   - Insert: the piece is the cell it goes after (or the first cell, or the empty `"cells": []`), and the new text is
-    that cell, a comma, and the new cells written at the file's indentation with the keys in Jupyter's order. New cells
+    that cell, a comma, and the new cells written at the file's indentation with the keys in Jupyter's order. (Built:
+    the piece runs on to the end of the next cell, or past the list's `]` after the last cell, or from its `[` before
+    the first. As designed, an insert's piece was a replace's, and a delete's could be too. A newer change with the
+    same old text replaces a waiting one (`propose_edit`), so "insert after c1" then "change c1" dropped the insert.) New cells
     get an id when the notebook's format has ids (4.5 and later); a notebook without ids is not given any.
   - Delete: the cell and one neighbouring comma.
   - The file's line endings are kept (`textfile.like`).
@@ -76,7 +79,10 @@ Apply, Reject, Undo, auto-apply, Verify, turn checkpoints, "out of date" and the
   an SVG output is named in the text, not attached.) Its description ends with the run command (requirement 6.6): the configuration is fixed for the
   life of the server, so the tool list stays the same within a session.
 - `edit_notebook(path, action, cell="", source="", cells=None, reason="")`: reads the file, `splice`, `check`, then
-  hands the two texts to the code that `propose_edit` runs today. So a newer edit of the same cell replaces the waiting
+  hands the two texts to the code that `propose_edit` runs today. (Built: `cell` is also the cell an insert goes after,
+  `""` for the top. In a notebook with ids a bare number is refused, with the id to use. Proved first: propose, Apply,
+  Reject, Undo, a newer edit replacing a waiting one, either order, out of date, auto-apply, Verify and undoing a turn
+  all pass through `tools.propose_edit` and the proposal code unchanged.) So a newer edit of the same cell replaces the waiting
   one, auto-apply applies it and runs the quick check, and the model hears "Proposed change #12" or "Applied". On a
   path that doesn't exist, `insert` proposes a new file from `notebook.new` (old text empty, as for any new file).
 - Built: places that pick out tools by name needed the notebook tools beside the file tools. `read_notebook` in
@@ -91,6 +97,17 @@ Apply, Reject, Undo, auto-apply, Verify, turn checkpoints, "out of date" and the
   `ToolError("… is a notebook: use read_notebook / edit_notebook")` first (one line each, in front of the function, not
   inside the path the notebook tool reuses); `unified_diff` asks `notebook.diff` when the path is a notebook, which
   covers every place a proposal's diff is made (`propose_edit`, `_proposal_json`, `proposal_view`).
+
+- Built: modes and specs switch tools off by name, so `edit_notebook` had to be named with `propose_edit`.
+  `modes.py` blocks it wherever `propose_edit` is blocked (custom modes too), and `agent._spec_blocks` names both;
+  without this Plan mode let `edit_notebook` propose a change. Other places that pick out `propose_edit` by name took
+  `edit_notebook` too: `agent.history_events` (a change redrawn where it was proposed after a reopen), fileMatch
+  steering, the summary's files, and `steps.js` (the step's words, and its place given to the change's row).
+- Built: **the database.** An applied change keeps the whole file before and after, for Undo. Ten edits to a 4.8 MB
+  notebook grew the database by 78.6 MB, over the 50 MB this design set. The owner chose to share texts in the store:
+  `store.py` keeps each whole-file text once, by hash and zlib-compressed, in `texts`, and one that differs from a near
+  one in one place keeps only that place (chains of at most 16). The same ten edits cost 5.8 MB.
+  `Proposal.before_text`/`after_text` read as before, so no other code changed; older rows keep theirs in their columns.
 
 ## 3. Server wiring (`server.py`)
 
@@ -191,6 +208,9 @@ A notebook tab is a file tab with a notebook view, as a Markdown file is a file 
 - `scan` on a 50 MB notebook: measure. It should take well under a second.
 - A cell whose JSON is not unique in the file (two identical cells in a notebook without ids): widen the piece to the
   neighbouring cell until it is found once.
+
+Measured (task 4): ten edits to a 4.8 MB notebook grew the database by 78.6 MB, so the store now keeps texts once
+(above): 5.8 MB. `scan` on a 50.4 MB notebook takes 155 ms (`json.loads` 142 ms), and `scan` + `view` 252 ms.
 
 ## Tests
 
