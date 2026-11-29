@@ -6,7 +6,7 @@ import json
 import pytest
 from fakes import FakeLLM
 from starlette.testclient import TestClient
-from test_notebook import PNG, code, md, nb_text
+from nbmake import PNG, code, md, nb_text
 
 from codepilot import notebook
 from codepilot.agent import Agent

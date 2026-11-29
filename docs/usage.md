@@ -209,6 +209,30 @@ whole file as previewed, so it applies only while the file is exactly as it was:
 applies codepilot's changes first and then yours: if codepilot changed the same file, yours is out of date, said in a
 notification with **Preview again**, which takes codepilot's change in.
 
+### Notebooks
+
+A Jupyter notebook (`.ipynb`) opens as a notebook: its cells in order, Markdown drawn, code highlighted in the
+notebook's language, and under each code cell what it saved when it last ran. Each cell shows its number, and a code
+cell its run number (`[7]`, or `[ ]` if it hasn't run). The bar says how many cells there are and the kernel's name.
+
+- **Outputs** are shown as Jupyter shows them: printed text and results as text; an error as its name, message and
+  traceback (without the terminal's colour codes); PNG, JPEG, GIF and SVG charts as images no wider than the cell; a
+  DataFrame's HTML table drawn, scrolling sideways inside its cell when it's wide. An output that needs script to
+  draw (a widget, Plotly, Bokeh) is shown as its plain text, with its type and "not shown here". An output taller than
+  about 30 lines is cut, with **Show all**. An image attached to a Markdown cell is shown.
+- **Nothing in a notebook runs here.** Markdown cells and HTML outputs go through the same cleaning as Markdown
+  preview: no script, no frame, no form, no `javascript:` link. If the cleaning script can't load, HTML outputs are
+  shown as text. An image in an HTML output that comes from the web (`<img src="https://…">`) is loaded, as it is in
+  Markdown preview: that site sees the request.
+- **Notebook** and **JSON** switch views. JSON is the file's text, with **Edit** as for any file (over 2 MB it says
+  it's too large to show as text; the Notebook view opens notebooks up to 50 MB). A file that can't be read as a
+  notebook says why (not JSON, a merge conflict, a format older than 4) and offers the JSON.
+- **When the file changes on disk** (Jupyter saving, git, a change of codepilot's applied), the notebook redraws with
+  the cell that was at the top still at the top.
+- **By keyboard** the cells are one Tab stop: Up and Down move between them (Home, End), Shift extends the cells
+  picked, and Tab goes into the current cell's buttons. A click picks a cell (Shift-click, several). After a reload
+  the tab comes back at the cell it was on.
+
 ### Tabs come back
 
 A reload, `make restart` or closing the window doesn't cost you your place. When the page loads, or you open a session

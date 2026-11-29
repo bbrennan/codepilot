@@ -5,57 +5,10 @@ import json
 import re
 
 import pytest
+from nbmake import PNG, SAMPLE, code, md, nb_text
 
 from codepilot import notebook
 from codepilot.notebook import NotebookError
-
-PNG = base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"\0" * 40).decode()
-
-
-def code(src, outputs=(), count=None, cid=None, **extra):
-    cell = {"cell_type": "code", "execution_count": count, "metadata": {}, "outputs": list(outputs), "source": src,
-            **extra}
-    if cid:
-        cell["id"] = cid
-    return cell
-
-
-def md(src, cid=None, **extra):
-    cell = {"cell_type": "markdown", "metadata": {}, "source": src, **extra}
-    if cid:
-        cell["id"] = cid
-    return cell
-
-
-def nb_text(cells, indent=1, minor=5, crlf=False, final_newline=True, sort_keys=True, kernel="python3", **top):
-    """A notebook as a tool writes it: Jupyter (indent 1, keys sorted, a final newline), VS Code and others vary."""
-    doc = {"cells": cells, "metadata": {"kernelspec": {"display_name": "Python 3", "language": "python",
-                                                       "name": kernel},
-                                        "language_info": {"name": "python"}},
-           "nbformat": 4, "nbformat_minor": minor, **top}
-    text = json.dumps(doc, indent=indent, sort_keys=sort_keys, ensure_ascii=False)
-    if final_newline:
-        text += "\n"
-    return text.replace("\n", "\r\n") if crlf else text
-
-
-SAMPLE = [
-    md(["# Sales\n", "Totals by région — £\n"], cid="m1"),
-    code(["df = load('sales.csv')\n", "df.describe()"], count=7, cid="c1", outputs=[
-        {"output_type": "stream", "name": "stdout", "text": ["loaded 12 rows\n"]},
-        {"output_type": "execute_result", "execution_count": 7, "metadata": {},
-         "data": {"text/plain": ["   a  b\n", "0  1  2"], "text/html": ["<table><tr><td>1</td></tr></table>"]}},
-    ]),
-    code("plot(df)", count=8, cid="c2", outputs=[
-        {"output_type": "display_data", "metadata": {}, "data": {"image/png": PNG, "text/plain": ["<Figure>"]}}]),
-    code("df['region']", count=9, cid="c3", outputs=[
-        {"output_type": "error", "ename": "KeyError", "evalue": "'region'",
-         "traceback": ["\x1b[0;31mKeyError\x1b[0m Traceback", "\x1b[0;32mline 1\x1b[0m"]}]),
-    code("w", count=None, cid="c4", outputs=[
-        {"output_type": "display_data", "metadata": {},
-         "data": {"application/vnd.jupyter.widget-view+json": {"model_id": "x"},
-                  "text/plain": ["IntSlider(value=3)"]}}]),
-]
 
 STYLES = {
     "jupyter": {},
