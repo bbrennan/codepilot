@@ -334,3 +334,32 @@ def test_cmd_l_on_a_cell_references_it_as_add_to_chat_does(page, server, session
     assert page.evaluate("document.activeElement.id") == "input"
     page.keyboard.press("ControlOrMeta+l")  # (again: not added twice)
     assert message(page) == "@sales.ipynb:4 "
+
+
+def test_renaming_an_open_notebook_keeps_its_tab_cells_and_images(page, server, session):
+    cells = many()
+    cells[3]["outputs"] = sample()[3]["outputs"]  # (a chart in cell 4)
+    write(server, cells)
+    open_app(page)
+    open_nb(page)
+    scroll_to_cell(page, 4)
+    page.evaluate("() => { renamePath('sales.ipynb'); }")  # (not awaited: it waits for the dialog)
+    page.locator("#dialog").wait_for()
+    page.fill("#dialogInput", "renamed.ipynb")
+    page.press("#dialogInput", "Enter")
+    page.locator("#editorTabs [data-tab='file:renamed.ipynb']").wait_for()
+    assert page.evaluate("state.tabs.map((t) => t.id)") == ["file:renamed.ipynb"]
+    assert page.evaluate(f"({TOP_CELL})()") == 4
+    img = cell(page, 4).locator("img")
+    assert "path=renamed.ipynb" in img.get_attribute("src")
+    page.wait_for_function("(img) => img.complete && img.naturalWidth === 60", arg=img.element_handle())
+
+
+def test_deleting_an_open_notebook_closes_its_tab(page, server, session):
+    write(server, sample())
+    open_app(page)
+    open_nb(page)
+    page.evaluate("() => { deletePath('sales.ipynb', false); }")
+    page.locator("#dialogOk").click()
+    page.wait_for_function("() => !state.tabs.length")
+    assert page.locator("#nbCells").count() == 0
