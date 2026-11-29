@@ -82,19 +82,38 @@ core; 5 and 6 stand on them and either can be left for later.
       staged new notebook; a 3 MB notebook change takes none of the other files' room, and its diff is small; one that
       isn't a notebook (conflict markers) is git's text); tests/e2e/test_notebook_ui.py (the working tree diff names
       both files and heads the notebook's change with its cell; fails with `git_view` as it was)_
-- [ ] 4. codepilot changes cells safely (`feature/notebook-edit`)
-  - [ ] 4.1 `splice`, `check` and `new`
+- [x] 4. codepilot changes cells safely (`feature/notebook-edit`)
+  - [x] 4.1 `splice`, `check` and `new`
     - Test first (unit): every action leaves all other bytes equal; outputs cleared for code only; ids; the check's
       failures; a new notebook.
     - `notebook.py`.
     - _Requirements: 4.3, 4.4, 4.5, 4.6_
-  - [ ] 4.2 The tool, as proposals
+    - _Tests: tests/test_notebook.py (replace, insert at the top, after a cell and at the end, delete the first, a
+      middle and the last cell, each with every other byte equal, in five styles; a source written as it was, a list or
+      one string, non-ASCII as itself; outputs and run number cleared for code only; ids only from format 4.5; a cell
+      whose JSON isn't unique spliced with its neighbour; no two kinds of edit of one cell share a piece; a one-line
+      notebook stays on one line; the only cell; refusals; check names the cell for a duplicate id, an unknown type, no
+      source, code without outputs; a new notebook as Jupyter writes it); real nbformat 5.11.1 reads and validates
+      `new()` and every splice without a warning (by hand, in a throwaway environment)_
+  - [x] 4.2 The tool, as proposals
     - Test first (unit, Playwright): propose, apply, undo, out of date, auto-apply; two cells' edits apply in either
       order; `propose_edit` refuses a notebook; Preview replace skips one; an applied edit shows in the open notebook
       and Open file goes to the cell. Measure the database growth named in design.md.
     - `notebook_tools.py` (`edit_notebook`), `tools.py` (one `Tool` entry, one line in front of the model's
       `propose_edit`), `replace.py` (skip), `notebookview.js`; `docs/usage.md`.
     - _Requirements: 4.1, 4.2, 4.7, 4.8_
+    - _Tests: tests/test_notebook_tools.py (proposed, applied and undone to the byte, CRLF; rejected; a second edit of
+      one cell replaces the first; two cells' edits apply in either order; an insert and an edit of the cell it follows
+      are two changes; out of date when the cell changes on disk; auto-apply; Verify applies the edit in the copy, and
+      the opposite; undoing a turn of two edits; propose_edit refuses a notebook; wherever propose_edit is off,
+      edit_notebook is too, custom modes included; Plan mode refuses an edit; a spec not yet approved refuses one; a
+      reopened session draws the change where it was proposed; the summary names the notebook; Preview replace leaves
+      a notebook out and names it); tests/test_store_texts.py (texts kept exactly, six kinds; ten edits to a 5 MB file
+      cost about one copy; 120 edits read back exactly and quickly; texts shared; a session's texts dropped with it, a
+      shared one kept; an old database still reads); tests/test_modes_checks_github.py (a custom mode's blocked set
+      gains edit_notebook); tests/e2e/test_notebook_ui.py (the edit step's words and its place given to the change; a
+      change applied in Review shows in the open notebook at the same place; one applied from its card; Open file
+      opens the notebook at the change's cell)_
 - [ ] 5. You change cells (`feature/notebook-cells`)
   - Test first (unit, Playwright): edit and save one cell; the file's other bytes are equal; add, delete with Undo,
     move, clear; changed on disk asks; the draft survives a tab switch and a reload; a waiting change for another cell

@@ -10,6 +10,7 @@ import sqlite3
 import threading
 import time
 import uuid
+import zlib
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -64,6 +65,17 @@ CREATE TABLE IF NOT EXISTS proposals (
     status TEXT NOT NULL DEFAULT 'pending',
     reported INTEGER NOT NULL DEFAULT 0,
     created REAL NOT NULL
+);
+-- A file's text as an applied change found it and left it (for Undo), each kept once, by hash. One that differs from
+-- another (base) in one place keeps only that place: what it shares with base at the start (head) and the end (tail)
+-- are base's, and data is the middle. zlib-compressed UTF-8. See Store._keep.
+CREATE TABLE IF NOT EXISTS texts (
+    hash TEXT PRIMARY KEY,
+    base TEXT,
+    head INTEGER NOT NULL DEFAULT 0,
+    tail INTEGER NOT NULL DEFAULT 0,
+    depth INTEGER NOT NULL DEFAULT 0,
+    data BLOB NOT NULL
 );
 CREATE TABLE IF NOT EXISTS receipts (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -154,6 +166,25 @@ def _decode(obj: Any) -> Any:
     return obj
 
 
+def _shared(a: str, b: str, at_start: bool) -> int:
+    """How many characters a and b share at the start (or the end), found by halving with slice compares, which run at
+    C speed: a character at a time takes seconds on 5 MB."""
+    lo, hi = 0, min(len(a), len(b))
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        same = a[:mid] == b[:mid] if at_start else a[len(a) - mid:] == b[len(b) - mid:]
+        lo, hi = (mid, hi) if same else (lo, mid - 1)
+    return lo
+
+
+def _pack(text: str) -> bytes:
+    return zlib.compress(text.encode("utf-8", "surrogatepass"), 6)
+
+
+def _unpack(data: bytes) -> str:
+    return zlib.decompress(data).decode("utf-8", "surrogatepass")
+
+
 class Store:
     def __init__(self, home: Path):
         self.home = Path(home)
@@ -164,6 +195,7 @@ class Store:
         self._db.row_factory = sqlite3.Row
         self._db.execute("PRAGMA foreign_keys = ON")
         self._db.executescript(SCHEMA + USAGE_TABLE)
+        self._texts: dict[str, str] = {}  # texts read lately, by hash (Store._text)
         self._migrate()
 
     def _migrate(self) -> None:
@@ -172,7 +204,9 @@ class Store:
                                ("model", "TEXT NOT NULL DEFAULT ''"), ("folders", "TEXT NOT NULL DEFAULT '[]'")],
                   "proposals": [("before_text", "TEXT"), ("after_text", "TEXT"), ("check_text", "TEXT"),
                                 ("applied_at", "REAL"), ("advice", "TEXT"),
-                                ("source", "TEXT NOT NULL DEFAULT 'agent'")],
+                                ("source", "TEXT NOT NULL DEFAULT 'agent'"),
+                                # (texts.hash: newer changes keep their texts there; older rows keep them in the row)
+                                ("before_ref", "TEXT"), ("after_ref", "TEXT")],
                   "usage": [("local", "INTEGER NOT NULL DEFAULT 0"), ("rewound", "INTEGER NOT NULL DEFAULT 0")]}
         with self._lock, self._db:
             for table, cols in wanted.items():
@@ -243,6 +277,7 @@ class Store:
     def delete_session(self, sid: str) -> None:
         with self._lock, self._db:
             self._db.execute("DELETE FROM sessions WHERE id = ?", (sid,))
+            self._drop_unused_texts()
 
     @staticmethod
     def _session(row: sqlite3.Row) -> Session:
@@ -356,8 +391,10 @@ class Store:
             row = self._db.execute("SELECT * FROM proposals WHERE id = ?", (pid,)).fetchone()
         if row is None:
             raise KeyError(f"no proposal {pid}")
+        before = self._text(row["before_ref"]) if row["before_ref"] else row["before_text"]
+        after = self._text(row["after_ref"]) if row["after_ref"] else row["after_text"]
         return Proposal(row["id"], row["session_id"], row["path"], row["old_text"], row["new_text"],
-                        row["reason"], row["status"], row["before_text"], row["after_text"], row["check_text"],
+                        row["reason"], row["status"], before, after, row["check_text"],
                         row["applied_at"], json.loads(row["advice"]) if row["advice"] else [], row["source"])
 
     def list_proposals(self, sid: str) -> list[Proposal]:
@@ -406,11 +443,77 @@ class Store:
         return [self.get_proposal(r["id"]) for r in rows]
 
     def record_applied(self, pid: int, before: str | None, after: str, check: str = "") -> None:
-        """Mark applied, keep before/after text for undo, and any post-apply check findings."""
+        """Mark applied, keep before/after text for undo, and any post-apply check findings. The texts are kept once
+        each (texts): a change's before is usually the last change's after, and its after differs from its before in
+        one place, so ten edits to a 5 MB notebook cost about one copy, not twenty."""
         with self._lock, self._db:
-            self._db.execute("UPDATE proposals SET status = 'applied', reported = 0, before_text = ?, after_text = ?, "
-                             "check_text = ?, applied_at = ? WHERE id = ?",
-                             (before, after, check or None, time.time(), pid))
+            row = self._db.execute("SELECT session_id, path FROM proposals WHERE id = ?", (pid,)).fetchone()
+            last = self._db.execute(
+                "SELECT after_ref FROM proposals WHERE session_id = ? AND path = ? AND after_ref IS NOT NULL "
+                "AND id != ? ORDER BY applied_at DESC LIMIT 1", (row["session_id"], row["path"], pid)).fetchone() \
+                if row else None
+            before_ref = self._keep(before, last["after_ref"] if last else None) if before is not None else None
+            after_ref = self._keep(after, before_ref)
+            self._db.execute("UPDATE proposals SET status = 'applied', reported = 0, before_text = NULL, "
+                             "after_text = NULL, before_ref = ?, after_ref = ?, check_text = ?, applied_at = ? "
+                             "WHERE id = ?", (before_ref, after_ref, check or None, time.time(), pid))
+
+    # -- texts: kept once, and against a near one ----------------------------------------------------------------------
+    TEXT_DEPTH = 16  # a text kept against another, against another...: past this many, it's kept whole again
+
+    def _keep(self, text: str, near: str | None) -> str:
+        """text's hash, keeping it if it isn't kept yet: as the place where it differs from `near` (another kept
+        text) when that's under half of it, else whole. (Called inside a transaction.)"""
+        key = hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()
+        if self._db.execute("SELECT 1 FROM texts WHERE hash = ?", (key,)).fetchone():
+            return key
+        base = self._db.execute("SELECT depth FROM texts WHERE hash = ?", (near,)).fetchone() if near else None
+        if base is not None and base["depth"] < self.TEXT_DEPTH:
+            other = self._text(near)
+            head = _shared(text, other, at_start=True)
+            tail = _shared(text[head:], other[head:], at_start=False)
+            middle = text[head:len(text) - tail]
+            if len(middle) * 2 < len(text):
+                self._db.execute("INSERT INTO texts (hash, base, head, tail, depth, data) VALUES (?, ?, ?, ?, ?, ?)",
+                                 (key, near, head, tail, base["depth"] + 1, _pack(middle)))
+                return key
+        self._db.execute("INSERT INTO texts (hash, data) VALUES (?, ?)", (key, _pack(text)))
+        return key
+
+    def _text(self, key: str) -> str:
+        cached = self._texts.get(key)
+        if cached is not None:
+            return cached
+        with self._lock:
+            row = self._db.execute("SELECT * FROM texts WHERE hash = ?", (key,)).fetchone()
+        if row is None:
+            raise KeyError(f"no text {key}")
+        text = _unpack(row["data"])
+        if row["base"]:
+            other = self._text(row["base"])
+            text = other[:row["head"]] + text + other[len(other) - row["tail"]:]
+        self._texts[key] = text
+        while len(self._texts) > 8:  # (the last few: a chain of edits to one file reads each from the one before)
+            self._texts.pop(next(iter(self._texts)))
+        return text
+
+    def _drop_unused_texts(self) -> None:
+        """Texts no change keeps any more, nor any text that is kept against them. (Inside a transaction.)"""
+        used = {r[0] for r in self._db.execute("SELECT before_ref FROM proposals WHERE before_ref IS NOT NULL "
+                                               "UNION SELECT after_ref FROM proposals WHERE after_ref IS NOT NULL")}
+        bases = dict(self._db.execute("SELECT hash, base FROM texts").fetchall())
+        keep, todo = set(), list(used)
+        while todo:
+            key = todo.pop()
+            if key in keep or key not in bases:
+                continue
+            keep.add(key)
+            if bases[key]:
+                todo.append(bases[key])
+        gone = [k for k in bases if k not in keep]
+        self._db.executemany("DELETE FROM texts WHERE hash = ?", [(k,) for k in gone])
+        for k in gone:
+            self._texts.pop(k, None)
 
     def mark_reported(self, pid: int) -> None:
         """The model has heard this proposal's outcome (an auto-applied change, told in its tool result)."""

@@ -441,3 +441,66 @@ def test_the_working_tree_diff_shows_a_notebook_by_cell_beside_another_file(page
     hunk = page.locator("#editor .diff .hunk", has_text="cell 3 · code")
     assert hunk.count() == 1
     assert "output_type" not in page.locator("#editor .diff").inner_text()
+
+
+# -- task 4: codepilot changes cells ----------------------------------------------------------------------------------
+
+
+def test_an_edit_step_says_what_it_does_and_gives_its_place_to_the_change(page, server, session):
+    p = a_cell_change(server, session)
+    open_app(page)
+    page.evaluate("""async (id) => {
+      render({ type: 'tool_call', id: 'e1', name: 'edit_notebook', input: { path: 'sales.ipynb', action: 'delete', cell: 'c9' } });
+      render({ type: 'tool_call', id: 'e2', name: 'edit_notebook', input: { path: 'sales.ipynb', action: 'replace', cell: 'c2' } });
+      const d = await api(`/api/sessions/${state.sid}`);
+      render({ type: 'proposal', proposal: d.proposals.find((x) => x.id === id) });
+      render({ type: 'tool_result', id: 'e2', name: 'edit_notebook', output: `Proposed change #${id} to sales.ipynb (pending)`, is_error: false });
+    }""", p.id)
+    assert page.evaluate(STEPS) == ["Proposed deleting sales.ipynb cell c9"]  # (the other is now its change's row)
+    assert page.locator(f"#transcript .card.prop[data-prop='{p.id}']").count() == 1
+
+
+def change_of(server, session, cells, cid, source):
+    """A change waiting for review to cell cid's source, as edit_notebook proposes one."""
+    from codepilot import notebook
+
+    write(server, cells)
+    text = (server.repo / "sales.ipynb").read_text()
+    old, new = notebook.splice(text, {"action": "replace", "cell": cid, "source": source})
+    return server.store.add_proposal(session.id, "sales.ipynb", old, new, "a change")
+
+
+def test_a_change_applied_in_review_shows_in_the_open_notebook_at_the_same_place(page, server, session):
+    p = change_of(server, session, many(), "k20", "value_20 = 'applied'")
+    open_app(page)
+    open_nb(page)
+    scroll_to_cell(page, 17)
+    page.evaluate("openReview()")
+    page.locator(f".rv-main [data-apply='{p.id}']").click()
+    page.locator(".rv-item .status.applied").first.wait_for()
+    page.locator("#editorTabs [data-tab='file:sales.ipynb']").click()
+    cell(page, 20).locator(".nb-src", has_text="value_20 = 'applied'").wait_for()
+    assert page.evaluate(f"({TOP_CELL})()") == 17
+    assert cell(page, 20).locator(".nb-count").inner_text() == "[ ]" and cell(page, 20).locator(".nb-out").count() == 0
+
+
+def test_a_change_applied_from_its_card_shows_in_the_notebook_shown(page, server, session):
+    p = change_of(server, session, many(), "k20", "value_20 = 'from the card'")
+    open_app(page)
+    open_nb(page)
+    scroll_to_cell(page, 17)
+    page.evaluate("""async (id) => { const d = await api(`/api/sessions/${state.sid}`);
+      render({ type: 'proposal', proposal: d.proposals.find((x) => x.id === id) }); }""", p.id)
+    page.locator(f"#transcript .card.prop[data-prop='{p.id}'] [data-apply='{p.id}']").click()
+    cell(page, 20).locator(".nb-src", has_text="from the card").wait_for()
+    assert page.evaluate(f"({TOP_CELL})()") == 17
+
+
+def test_open_file_on_a_change_opens_the_notebook_at_its_cell(page, server, session):
+    change_of(server, session, many(), "k24", "value_24 = 'here'")
+    open_app(page)
+    page.evaluate("openReview()")
+    page.click("#rvOpen")
+    page.locator("#nbCells .nb-cell").first.wait_for()
+    page.wait_for_function(f"() => ({TOP_CELL})() === 24")
+    assert page.locator("#nbCells .nb-cell.sel").evaluate_all("(cs) => cs.map((c) => c.dataset.cell)") == ["24"]

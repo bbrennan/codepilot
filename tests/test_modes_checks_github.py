@@ -20,9 +20,9 @@ def test_builtin_and_custom_modes(repo, cfg):
                                     "blocked: run_command, propose_edit\nskills: diagnose-bug\n---\nMeasure first.\n")
     perf = modes.get("perf", repo, cfg.home)
     assert (perf.label, perf.tier, perf.builtin) == ("Perf", "hard", False)
-    assert perf.blocked == {"run_command", "propose_edit"}
+    assert perf.blocked == {"run_command", "propose_edit", "edit_notebook"}  # (edit_notebook goes with propose_edit)
     text = modes.system_text(perf, repo, cfg.home)
-    assert text.startswith("Measure first.") and "Disabled in this mode: propose_edit, run_command." in text
+    assert text.startswith("Measure first.") and "Disabled in this mode: edit_notebook, propose_edit, run_command." in text
     assert '<skill name="diagnose-bug">' in text
 
 

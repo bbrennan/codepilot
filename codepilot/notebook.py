@@ -11,6 +11,7 @@ import base64
 import binascii
 import json
 import re
+import uuid
 from dataclasses import dataclass, field
 from json.decoder import scanstring
 
@@ -577,3 +578,180 @@ def diff(rel: str, before: str, after: str) -> str:
     if not out and numbered and before != after and before.strip() and after.strip():
         out += ["@@ -0,0 +0,0 @@ notebook", "\\ only the file's formatting changed"]
     return f"--- a/{rel}\n+++ b/{rel}\n" + "\n".join(out) + "\n" if out else ""
+
+
+# -- changes: a splice of the named cells, never a rewrite --------------------------------------------------------------
+
+CELL_TYPES = ("code", "markdown", "raw")
+
+
+def _style(nb: Notebook) -> tuple[str | None, str, str]:
+    """How the file writes JSON, read from its first key: the indent unit (None: all on one line, as json.dumps without
+    an indent writes it) and the separators after ',' and ':'."""
+    text = nb.text
+    start = _ws(text, 1 if text.startswith("\ufeff") else 0) + 1  # (just inside the top-level "{")
+    first = text.find('"', start)
+    gap = text[start:first]
+    unit = gap.rsplit("\n", 1)[1] if "\n" in gap else None
+    colon = text.find(":", text.find('"', first + 1))
+    comma = "," if unit is not None else (", " if ", " in text[:4000] else ",")
+    return unit, comma, ":" + (" " if text[colon + 1:colon + 2] == " " else "")
+
+
+def _indent_at(text: str, at: int) -> str:
+    """The whitespace a line starts with, for the line `at` is on."""
+    line = text.rfind("\n", 0, at) + 1
+    m = _WS.match(text, line)
+    return text[line:m.end()].replace("\n", "").replace("\r", "")
+
+
+def _dumps(value, nb: Notebook, indent: str, sort: bool = False) -> str:
+    """value as the file writes JSON, its continuation lines at `indent`, non-ASCII as itself."""
+    unit, comma, colon = _style(nb)
+    text = json.dumps(value, indent=unit, ensure_ascii=False, sort_keys=sort, separators=(comma, colon))
+    return text.replace("\n", "\n" + indent) if unit is not None else text
+
+
+def _source_value(source: str, like) -> list[str] | str:
+    """A cell's source as nbformat stores it: a list of lines (each with its line break), or one string, as `like` is."""
+    return source if isinstance(like, str) else source.splitlines(keepends=True)
+
+
+def _endings(new: str, text: str) -> str:
+    """Generated text in the file's line endings."""
+    return textfile.like(new, text)
+
+
+def _new_cell(nb: Notebook, spec: dict, taken: set[str]) -> dict:
+    kind = spec.get("cell_type")
+    if kind not in CELL_TYPES:
+        raise NotebookError(f"A new cell's cell_type must be one of {', '.join(CELL_TYPES)}, not {kind!r}.")
+    like = next((c.value.get("source") for c in nb.cells if "source" in c.value), [])
+    cell: dict = {"cell_type": kind, "metadata": {}, "source": _source_value(str(spec.get("source", "")), like)}
+    if (nb.nbformat, nb.nbformat_minor) >= (4, 5):  # ids only where the format has them
+        cid = uuid.uuid4().hex[:8]
+        while cid in taken:
+            cid = uuid.uuid4().hex[:8]
+        taken.add(cid)
+        cell["id"] = cid
+    if kind == "code":
+        cell.update(execution_count=None, outputs=[])
+    return cell
+
+
+def _piece(text: str, a: int, b: int, new: str, cells: list[Cell], first: int, last: int) -> tuple[str, str]:
+    """text[a:b] becomes new; widened to the neighbouring cells until the piece is found once in the file (two cells
+    of a notebook without ids can be the same text)."""
+    while text.count(text[a:b]) != 1:
+        if first > 0:
+            first -= 1
+            new, a = text[cells[first].span[0]:a] + new, cells[first].span[0]
+        elif last < len(cells) - 1:
+            last += 1
+            new, b = new + text[b:cells[last].span[1]], cells[last].span[1]
+        else:
+            break
+    return text[a:b], new
+
+
+def splice(text: str, edit: dict) -> tuple[str, str]:
+    """The smallest piece of the file an edit changes, as it is and as it will be: (old, new), old found once in text.
+    Everything else stays byte for byte. edit["action"]: "replace" (cell, source), "insert" (after: a cell, or "" for
+    the top; cells: [{cell_type, source}]), "delete" (cell). A code cell whose source changes loses its outputs and
+    run number: an output belongs to the code above it."""
+    nb = scan(text)
+    action = edit.get("action")
+    if action == "replace":
+        c = cell_at(nb, edit.get("cell", ""))
+        a, b = c.span
+        body = text[a:b]
+        changes = [(c.keys["source"], _dumps(_source_value(str(edit.get("source", "")), c.value.get("source")), nb,
+                                             _indent_at(text, c.keys["source"][0])))] if "source" in c.keys else []
+        if c.kind == "code":
+            changes += [(c.keys[k], v) for k, v in (("outputs", "[]"), ("execution_count", "null")) if k in c.keys]
+        if "source" not in c.keys:
+            raise NotebookError(f"Cell {c.number} has no source to replace.")
+        for (s0, s1), value in sorted(changes, reverse=True):
+            body = body[:s0 - a] + value + body[s1 - a:]
+        return _piece(text, a, b, _endings(body, text), nb.cells, c.index, c.index)
+    if action == "insert":
+        specs = edit.get("cells") or []
+        if not isinstance(specs, list) or not specs:
+            raise NotebookError("There are no cells to insert.")
+        taken = {c.id for c in nb.cells if c.id}
+        made = [_new_cell(nb, s if isinstance(s, dict) else {}, taken) for s in specs]
+        if not nb.cells:  # `"cells": []` becomes the new cells, at the file's indent
+            s0, s1 = nb.cells_span
+            key = text.rfind('"cells"', 0, s0)
+            indent = _indent_at(text, key)
+            unit = _style(nb)[0]
+            if unit is None:
+                listed = "[" + ", ".join(_dumps(c, nb, "", sort=True) for c in made) + "]"
+            else:
+                inner = indent + unit
+                listed = "[\n" + ",\n".join(inner + _dumps(c, nb, inner, sort=True) for c in made) + "\n" + indent + "]"
+            return _piece(text, key, s1, _endings(text[key:s0] + listed, text), [], 0, 0)
+        # The piece takes in what's on the far side of the gap too (the next cell, the list's "]", or its "[" before the
+        # first cell), so it's never the same text as a replace or a delete's piece: a newer change with the same old
+        # text replaces a waiting one (tools.propose_edit), and these are different changes.
+        after = str(edit.get("after", "") or "").strip()
+        anchor = cell_at(nb, after) if after else nb.cells[0]
+        indent = _indent_at(text, anchor.span[0])
+        unit, comma = _style(nb)[0], _style(nb)[1]
+        sep = comma.rstrip() + ("\n" + indent if unit is not None else " " if comma.endswith(" ") else "")
+        written = sep.join(_dumps(c, nb, indent, sort=True) for c in made)
+        if not after:  # from the list's "[" to the end of the first cell
+            a, gap, b = nb.cells_span[0], anchor.span[0], anchor.span[1]
+            new = text[a:gap] + written + sep + text[gap:b]
+            return _piece(text, a, b, _endings(new, text), nb.cells, 0, 0)
+        nxt = nb.cells[anchor.index + 1] if anchor.index + 1 < len(nb.cells) else None
+        a, gap = anchor.span
+        b = nxt.span[1] if nxt else nb.cells_span[1]  # to the end of the next cell, or past the list's "]"
+        new = text[a:gap] + sep + written + text[gap:b]
+        return _piece(text, a, b, _endings(new, text), nb.cells, anchor.index, nxt.index if nxt else anchor.index)
+    if action == "delete":
+        c = cell_at(nb, edit.get("cell", ""))
+        if len(nb.cells) == 1:  # the only cell: the list is left empty, as Jupyter writes one
+            s0, s1 = nb.cells_span
+            return _piece(text, s0, s1, "[]", nb.cells, 0, 0)
+        if c.index + 1 < len(nb.cells):  # the cell, its comma and what's up to the next cell
+            a, b = c.span[0], nb.cells[c.index + 1].span[0]
+            return _piece(text, a, b, "", nb.cells, c.index, c.index + 1) if text.count(text[a:b]) == 1 else \
+                _piece(text, a, nb.cells[c.index + 1].span[1], text[b:nb.cells[c.index + 1].span[1]], nb.cells,
+                       c.index, c.index + 1)
+        a, b = nb.cells[c.index - 1].span[1], c.span[1]  # the last: the comma before it, and it
+        return _piece(text, a, b, "", nb.cells, c.index - 1, c.index) if text.count(text[a:b]) == 1 else \
+            _piece(text, nb.cells[c.index - 1].span[0], b, text[nb.cells[c.index - 1].span[0]:a], nb.cells,
+                   c.index - 1, c.index)
+    raise NotebookError(f"Unknown action {action!r}: replace, insert or delete.")
+
+
+def check(text: str) -> None:
+    """A notebook as a change leaves it: JSON, a notebook, each cell with a known type and a source, a code cell with
+    outputs and a run number, and no id twice. NotebookError names the cell at fault."""
+    nb = scan(text)
+    seen: dict[str, int] = {}
+    for c in nb.cells:
+        if c.kind not in CELL_TYPES:
+            raise NotebookError(f"Cell {c.number} has no known type ({c.kind or 'none'}).")
+        if "source" not in c.value or not isinstance(c.value["source"], (str, list)):
+            raise NotebookError(f"Cell {c.number} has no source.")
+        if c.kind == "code" and (not isinstance(c.value.get("outputs"), list) or "execution_count" not in c.value):
+            raise NotebookError(f"Cell {c.number} is code but has no outputs or run number.")
+        if c.id is not None:
+            if c.id in seen:
+                raise NotebookError(f"Cell {c.number}'s id {c.id} is also cell {seen[c.id]}'s.")
+            seen[c.id] = c.number
+
+
+def new(cells: list[dict]) -> str:
+    """A notebook that didn't exist, as Jupyter writes one: format 4.5, a python3 kernel, ids, indent 1, keys sorted,
+    a final newline."""
+    empty = {"cells": [], "metadata": {"kernelspec": {"display_name": "Python 3", "language": "python",
+                                                      "name": "python3"},
+                                       "language_info": {"name": "python"}},
+             "nbformat": 4, "nbformat_minor": 5}
+    nb = scan(json.dumps(empty, indent=1, sort_keys=True, ensure_ascii=False) + "\n")
+    taken: set[str] = set()
+    empty["cells"] = [_new_cell(nb, s if isinstance(s, dict) else {}, taken) for s in cells]
+    return json.dumps(empty, indent=1, sort_keys=True, ensure_ascii=False) + "\n"

@@ -44,3 +44,47 @@ def read_notebook(ctx: ToolContext, path: str, cells: str = "", outputs: str = "
                      + (f"\n\n{len(blocks)} image(s) attached below, in order." if blocks else ""))
     out.images = blocks
     return out
+
+
+def edit_notebook(ctx: ToolContext, path: str, action: str, cell: str = "", source: str = "",
+                  cells: list | None = None, reason: str = "") -> str:
+    """A change to named cells, proposed as any change is: the smallest piece of the file it touches, as it is and as
+    it will be, handed to propose_edit (tools.py) unchanged. So review, Apply, Undo, auto-apply, Verify and undoing a
+    turn are the ones every file has. A path that doesn't exist yet takes an insert: a new notebook."""
+    from .tools import propose_edit  # (the code behind the model's propose_edit, without its refusal of notebooks)
+
+    target = ctx.resolve(path, must_exist=False)
+    if not notebook.is_notebook(target):
+        raise ToolError(f"{path} isn't a notebook (.ipynb): use propose_edit for other files")
+    edit = {"action": action, "cell": str(cell), "after": str(cell), "source": source, "cells": cells or []}
+    if not target.exists():
+        if action != "insert":
+            raise ToolError(f"{path} doesn't exist. To make a new notebook, insert cells into it")
+        if not edit["cells"]:
+            raise ToolError("Nothing was proposed: there are no cells to insert.")
+        try:
+            made = notebook.new(edit["cells"])
+        except notebook.NotebookError as exc:
+            raise ToolError(f"Nothing was proposed: {exc}") from None
+        return propose_edit(ctx, path, "", made, reason)
+    try:
+        text = textfile.read(target)
+    except textfile.NotUTF8 as exc:
+        raise ToolError(f"{exc}, so it isn't a notebook that can be changed") from None
+    try:
+        nb = notebook.scan(text)
+        named = str(cell).strip()
+        if named and action in ("replace", "delete", "insert") and named.isdigit() and any(c.id for c in nb.cells) \
+                and not any(c.id == named for c in nb.cells):
+            c = notebook.cell_at(nb, named)
+            raise notebook.NotebookError(f"This notebook's cells have ids: name cell {named} by its id, {c.id} "
+                                         "(numbers move when cells are added or deleted).")
+        old, new = notebook.splice(text, edit)
+        notebook.check(text.replace(old, new, 1))
+    except notebook.NotebookError as exc:
+        raise ToolError(f"Nothing was proposed: {exc}") from None
+    said = propose_edit(ctx, path, old, new, reason)
+    if action == "replace" and notebook.cell_at(nb, named).kind == "code":
+        said += " Its outputs and run number are cleared by the change: run the notebook to get them back."
+    return said
+

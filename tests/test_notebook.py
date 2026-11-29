@@ -272,3 +272,178 @@ def test_fragments_a_proposal_keeps_are_diffed_by_cell_too():
 def test_what_isnt_a_notebook_or_a_cell_is_diffed_as_text():
     d = notebook.diff("n.ipynb", '{"cells": [', '{"cells": [1')
     assert d == "--- a/n.ipynb\n+++ b/n.ipynb\n@@ -1 +1 @@\n-{\"cells\": [\n+{\"cells\": [1\n"
+
+
+# -- task 4: splice, check, new ----------------------------------------------------------------------------------------
+
+
+def applied(text, piece):
+    old, new = piece
+    assert text.count(old) == 1, "the piece is found once"
+    return text.replace(old, new, 1)
+
+
+def untouched_around(before, after, old, new):
+    """Every byte outside the piece is as it was: the text before it and after it, compared as text."""
+    a = before.index(old)
+    assert after[:a] == before[:a]
+    assert after[a + len(new):] == before[a + len(old):]
+
+
+@pytest.mark.parametrize("style", STYLES)
+def test_replace_rewrites_only_that_cells_source_and_clears_a_code_cells_outputs(style):
+    text = nb_text(SAMPLE, **STYLES[style])
+    old, new = notebook.splice(text, {"action": "replace", "cell": "c1", "source": "df = load('other.csv')\nprint(df)"})
+    after = applied(text, (old, new))
+    untouched_around(text, after, old, new)
+    nb = notebook.scan(after)
+    c = nb.cells[1]
+    assert c.source == "df = load('other.csv')\nprint(df)"
+    assert c.value["outputs"] == [] and c.value["execution_count"] is None
+    assert c.value["metadata"] == SAMPLE[1]["metadata"] and c.id == "c1"
+    assert [x.value for i, x in enumerate(nb.cells) if i != 1] == [x for i, x in enumerate(SAMPLE) if i != 1]
+    assert ("\r\n" in new) == ("\r\n" in text) and ("\n" not in new.replace("\r\n", "")) == ("\r\n" in text)
+    notebook.check(after)
+
+
+def test_a_source_is_written_as_it_was_a_list_or_one_string_and_non_ascii_as_itself():
+    text = nb_text(SAMPLE)
+    _, new = notebook.splice(text, {"action": "replace", "cell": "c2", "source": "plot(é)\nshow()"})
+    assert '"source": "plot(é)\\nshow()"' in new  # (it was one string)
+    _, new = notebook.splice(text, {"action": "replace", "cell": "m1", "source": "# Ventes\nTotal — €\n"})
+    assert '"source": [\n    "# Ventes\\n",\n    "Total — €\\n"\n   ]' in new  # (a list, at the cell's indent)
+    assert '"outputs"' not in new  # a Markdown cell has none to clear
+
+
+def test_replace_of_markdown_keeps_everything_but_its_source():
+    text = nb_text(SAMPLE)
+    old, new = notebook.splice(text, {"action": "replace", "cell": "1", "source": "# Sales"})
+    assert json.loads(new) == {**SAMPLE[0], "source": ["# Sales"]}
+
+
+@pytest.mark.parametrize("style", STYLES)
+@pytest.mark.parametrize("where", ["top", "c1", "c4"])
+def test_insert_cells_at_the_top_after_a_cell_and_at_the_end(style, where):
+    text = nb_text(SAMPLE, **STYLES[style])
+    edit = {"action": "insert", "after": "" if where == "top" else where,
+            "cells": [{"cell_type": "markdown", "source": "## New"}, {"cell_type": "code", "source": "x = 1\ny = 2"}]}
+    old, new = notebook.splice(text, edit)
+    after = applied(text, (old, new))
+    untouched_around(text, after, old, new)
+    nb = notebook.scan(after)
+    at = {"top": 0, "c1": 2, "c4": 5}[where]
+    added = nb.cells[at:at + 2]
+    assert [(c.kind, c.source) for c in added] == [("markdown", "## New"), ("code", "x = 1\ny = 2")]
+    assert added[1].value["outputs"] == [] and added[1].value["execution_count"] is None
+    assert all(len(c.id) == 8 for c in added) and len({c.id for c in nb.cells}) == 7  # format 4.5: new ids
+    assert [c.value for c in nb.cells if c not in added] == SAMPLE
+    assert ("\r\n" in new) == ("\r\n" in text)
+    notebook.check(after)
+
+
+def test_insert_into_an_empty_notebook_and_one_without_ids():
+    text = nb_text([], minor=4)
+    old, new = notebook.splice(text, {"action": "insert", "after": "", "cells": [{"cell_type": "code", "source": "a"}]})
+    nb = notebook.scan(applied(text, (old, new)))
+    assert [c.source for c in nb.cells] == ["a"] and nb.cells[0].id is None  # format 4.4: no ids
+    assert "id" not in nb.cells[0].value
+
+
+@pytest.mark.parametrize("which", ["m1", "c2", "c4"])
+@pytest.mark.parametrize("style", ["jupyter", "crlf", "no final newline"])
+def test_delete_the_first_a_middle_and_the_last_cell(which, style):
+    text = nb_text(SAMPLE, **STYLES[style])
+    old, new = notebook.splice(text, {"action": "delete", "cell": which})
+    after = applied(text, (old, new))
+    nb = notebook.scan(after)
+    assert [c.id for c in nb.cells] == [c["id"] for c in SAMPLE if c["id"] != which]
+    assert json.loads(after) == {**json.loads(text), "cells": [c for c in SAMPLE if c["id"] != which]}
+    if which == "c2":  # in the middle, the rest of the file is as it was around the piece
+        untouched_around(text, after, old, new)
+
+
+def test_delete_the_only_cell():
+    text = nb_text([code("x", cid="only")])
+    after = applied(text, notebook.splice(text, {"action": "delete", "cell": "only"}))
+    assert notebook.scan(after).cells == [] and json.loads(after)["metadata"] == json.loads(text)["metadata"]
+
+
+def test_a_cell_whose_json_isnt_unique_is_spliced_with_its_neighbour():
+    twin = code("same()", count=None)
+    text = nb_text([md("# A"), twin, twin, md("# B")], minor=4)  # (no ids: cells 2 and 3 are the same text)
+    old, new = notebook.splice(text, {"action": "replace", "cell": "3", "source": "other()"})
+    assert text.count(old) == 1
+    nb = notebook.scan(applied(text, (old, new)))
+    assert [c.source for c in nb.cells] == ["# A", "same()", "other()", "# B"]
+
+
+def test_cells_by_number_where_there_are_no_ids_and_bad_edits_are_refused():
+    text = nb_text(SAMPLE)
+    with pytest.raises(NotebookError, match="no cell 9"):
+        notebook.splice(text, {"action": "replace", "cell": "9", "source": "x"})
+    with pytest.raises(NotebookError, match="cell_type"):
+        notebook.splice(text, {"action": "insert", "after": "", "cells": [{"cell_type": "chart", "source": "x"}]})
+    with pytest.raises(NotebookError, match="no cells to insert"):
+        notebook.splice(text, {"action": "insert", "after": "", "cells": []})
+    with pytest.raises(NotebookError, match="action"):
+        notebook.splice(text, {"action": "explode", "cell": "1"})
+
+
+def test_check_names_what_is_wrong_and_where():
+    def broken(i, **change):
+        cells = json.loads(json.dumps(SAMPLE))
+        cells[i].update(change)
+        return nb_text(cells)
+
+    notebook.check(nb_text(SAMPLE))
+    for text, why in [(broken(1, id="m1"), "Cell 2's id m1 is also cell 1's"),
+                      (broken(2, cell_type="chart"), "Cell 3 has no known type"),
+                      (nb_text([{k: v for k, v in SAMPLE[1].items() if k != "source"}]), "Cell 1 has no source"),
+                      (nb_text([{k: v for k, v in SAMPLE[1].items() if k != "outputs"}]), "Cell 1 is code but has no outputs"),
+                      ("{ nope", "It isn't JSON")]:
+        with pytest.raises(NotebookError, match=re.escape(why)):
+            notebook.check(text)
+
+
+def test_a_new_notebook_is_what_jupyter_writes():
+    text = notebook.new([{"cell_type": "markdown", "source": "# Hi"}, {"cell_type": "code", "source": "1 + 1"}])
+    nb = notebook.scan(text)
+    doc = json.loads(text)
+    assert (doc["nbformat"], doc["nbformat_minor"]) == (4, 5) and text.endswith("}\n")
+    assert doc["metadata"]["kernelspec"] == {"display_name": "Python 3", "language": "python", "name": "python3"}
+    assert [c.kind for c in nb.cells] == ["markdown", "code"] and all(len(c.id) == 8 for c in nb.cells)
+    assert text.startswith('{\n "cells": [\n  {\n   "cell_type": "markdown",')  # indent 1, keys sorted
+    notebook.check(text)
+
+
+def test_a_notebook_on_one_line_stays_on_one_line():
+    text = json.dumps(json.loads(nb_text(SAMPLE)), separators=(",", ":"), ensure_ascii=False)
+    for edit in ({"action": "replace", "cell": "c2", "source": "x\ny"},
+                 {"action": "insert", "after": "c2", "cells": [{"cell_type": "markdown", "source": "z"}]},
+                 {"action": "delete", "cell": "c2"}):
+        after = applied(text, notebook.splice(text, edit))
+        assert "\n" not in after
+        notebook.check(after)
+    after = applied(text, notebook.splice(text, {"action": "insert", "after": "c2",
+                                                 "cells": [{"cell_type": "markdown", "source": "z"}]}))
+    assert '{"cell_type":"markdown","id":' in after  # (the file's own separators: no spaces)
+
+
+def test_no_two_kinds_of_edit_of_one_cell_have_the_same_piece():
+    # A waiting change is replaced by a newer one with the same old text (tools.propose_edit): an insert after a cell
+    # and an edit or a delete of that cell, or of its neighbour, must not look like versions of one change.
+    text = nb_text(SAMPLE)
+    for cid in ("m1", "c2", "c4"):
+        pieces = {
+            "replace": notebook.splice(text, {"action": "replace", "cell": cid, "source": "z"})[0],
+            "delete": notebook.splice(text, {"action": "delete", "cell": cid})[0],
+            "insert after": notebook.splice(text, {"action": "insert", "after": cid,
+                                                   "cells": [{"cell_type": "code", "source": "n"}]})[0],
+        }
+        nxt = {"m1": "c1", "c2": "c3", "c4": None}[cid]
+        if nxt:
+            pieces["replace next"] = notebook.splice(text, {"action": "replace", "cell": nxt, "source": "z"})[0]
+            pieces["delete next"] = notebook.splice(text, {"action": "delete", "cell": nxt})[0]
+        pieces["insert at top"] = notebook.splice(text, {"action": "insert", "after": "",
+                                                         "cells": [{"cell_type": "code", "source": "n"}]})[0]
+        assert len(set(pieces.values())) == len(pieces), cid

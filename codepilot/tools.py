@@ -750,6 +750,13 @@ def remember(ctx: ToolContext, note: str) -> str:
     return "Saved to this workspace's notes."
 
 
+def _model_propose_edit(ctx: ToolContext, path: str, old_text: str, new_text: str, reason: str = "") -> str:
+    """The model's propose_edit: a notebook is refused in front of it. edit_notebook proposes through propose_edit
+    itself, so the refusal can't be inside it."""
+    _not_a_notebook(path, "change it with edit_notebook")
+    return propose_edit(ctx, path, old_text, new_text, reason)
+
+
 def _not_a_notebook(path: str, how: str) -> None:
     """The plain file tools refuse a notebook: its JSON is mostly outputs (base64), and editing it as text breaks it."""
     if notebook.is_notebook(path.strip()):
@@ -915,7 +922,20 @@ def build_tools(cfg: Config) -> list[Tool]:
              "written until the user approves. Combine nearby changes into one edit.",
              _obj({"path": s, "old_text": s, "new_text": s,
                    "reason": {**s, "description": "One line: why this change"}},
-                  ["path", "old_text", "new_text"]), propose_edit, read_only=False),
+                  ["path", "old_text", "new_text"]), _model_propose_edit, read_only=False),
+        Tool("edit_notebook", "Change a Jupyter notebook's cells (never edit its JSON with propose_edit): replace one "
+             "cell's source, insert cells after a cell (or at the top with cell ''), or delete a cell. Name cells by "
+             "id (as read_notebook shows them), or by number in a notebook without ids. Only the named cells change. "
+             "Changing a code cell's source clears its outputs and run number. Like propose_edit, nothing is written "
+             "until the user approves; inserting into a path that doesn't exist proposes a new notebook.",
+             _obj({"path": s, "action": {"type": "string", "enum": ["replace", "insert", "delete"]},
+                   "cell": {**s, "description": "The cell to replace or delete, or to insert after ('' = the top)"},
+                   "source": {**s, "description": "replace: the cell's new source"},
+                   "cells": {"type": "array", "description": "insert: the new cells, in order",
+                             "items": _obj({"cell_type": {"type": "string", "enum": ["code", "markdown", "raw"]},
+                                            "source": s}, ["cell_type", "source"])},
+                   "reason": {**s, "description": "One line: why this change"}}, ["path", "action"]),
+             notebook_tools.edit_notebook, read_only=False),
         Tool("update_plan", "Show the user a checklist for multi-step work and keep it current: send the full "
              "list each time with each item's status (todo, doing, done).",
              _obj({"items": {"type": "array", "items": _obj({"text": s, "status": {

@@ -24,6 +24,9 @@ from pathlib import Path
 from . import skills as skills_mod
 
 READ_ONLY_BLOCK = {"propose_edit", "write_scratch", "run_command", "run_tests", "run_checks", "verify_changes"}
+# A tool that proposes changes through another is off wherever that one is (custom modes too): edit_notebook proposes
+# through propose_edit.
+BLOCKED_TOGETHER = {"propose_edit": {"edit_notebook"}}
 
 
 @dataclass
@@ -36,6 +39,11 @@ class Mode:
     skills: list[str] = field(default_factory=list)
     tier: str | None = None
     builtin: bool = True
+
+    def __post_init__(self) -> None:
+        for name, also in BLOCKED_TOGETHER.items():
+            if name in self.blocked:
+                self.blocked |= also
 
     def public(self) -> dict:
         return {"name": self.name, "label": self.label, "description": self.description, "tier": self.tier,

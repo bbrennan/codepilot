@@ -6,6 +6,7 @@ import pytest
 from fakes import FakeLLM, tool_use
 from nbmake import SAMPLE, code, md, nb_text, png
 
+from codepilot import textfile
 from codepilot.agent import Agent
 from codepilot.tools import ToolContext, WithImages, build_tools, execute
 
@@ -185,3 +186,213 @@ def test_each_way_a_proposals_diff_is_made_shows_a_notebook_by_cell(cfg, store, 
     assert "@@ -1 +1 @@ cell 4 · code\n-df['region']\n+df['area']" in diff_of(p.id)  # applied: before and after
     q = store.add_proposal(sid, "a.ipynb", old, old.replace("df['region']", "df['x']"), "again")
     assert "@@ -1 +1 @@ cell c3 · code\n-df['region']\n+df['x']" in diff_of(q.id)  # out of date: its own fragments
+
+
+# -- task 4: a cell edit is an ordinary proposal --------------------------------------------------------------------------
+# The proof the design rests on: propose, apply, undo, out of date, auto-apply, Verify and undoing a turn work on a
+# notebook through the code that does them for any file, unchanged.
+
+
+@pytest.fixture
+def served(cfg, store, repo):
+    from starlette.testclient import TestClient
+
+    from codepilot.server import create_app
+
+    (repo / "a.ipynb").write_text(nb_text(SAMPLE, crlf=True))  # (CRLF: the bytes are kept, whatever they are)
+    client = TestClient(create_app(cfg, store, Agent(cfg, store, llm=FakeLLM([]))))
+    h = {"X-Codepilot": "1"}
+    sid = client.post("/api/sessions", json={"repo": str(repo)}, headers=h).json()["id"]
+    ctx = ToolContext(root=repo.resolve(), cfg=cfg, store=store, session_id=sid)
+    return client, h, sid, ctx, repo
+
+
+def edit(tools, ctx, **args):
+    return run(tools, ctx, "edit_notebook", path="a.ipynb", **args)
+
+
+def cells_of(repo):
+    from codepilot import notebook
+
+    return [(c.id, c.source) for c in notebook.scan(textfile.read(repo / "a.ipynb")).cells]
+
+
+def test_an_edit_is_proposed_applied_and_undone_as_any_change(tools, served):
+    client, h, sid, ctx, repo = served
+    before = (repo / "a.ipynb").read_bytes()
+    out, err = edit(tools, ctx, action="replace", cell="c1", source="df = load('b.csv')", reason="the other file")
+    assert not err and out.startswith("Proposed change #1 to a.ipynb (pending")
+    assert (repo / "a.ipynb").read_bytes() == before  # nothing written yet
+    p = ctx.store.get_proposal(1)
+    assert p.status == "pending" and p.path == "a.ipynb" and before.decode().count(p.old_text) == 1
+    assert client.post(f"/api/proposals/{p.id}/apply", headers=h).status_code == 200
+    assert ("c1", "df = load('b.csv')") in cells_of(repo)
+    assert client.post(f"/api/proposals/{p.id}/revert", headers=h).status_code == 200
+    assert (repo / "a.ipynb").read_bytes() == before  # undone to the byte
+
+
+def test_rejected_and_a_second_edit_of_one_cell_replaces_the_first(tools, served):
+    client, h, sid, ctx, repo = served
+    edit(tools, ctx, action="replace", cell="c2", source="plot(df, 1)")
+    edit(tools, ctx, action="replace", cell="c2", source="plot(df, 2)")
+    first, second = ctx.store.get_proposal(1), ctx.store.get_proposal(2)
+    assert (first.status, second.status) == ("superseded", "pending")
+    assert client.post(f"/api/proposals/{second.id}/reject", headers=h).status_code == 200
+    assert ctx.store.get_proposal(2).status == "rejected"
+
+
+@pytest.mark.parametrize("order", [(1, 2), (2, 1)])
+def test_two_cells_edits_apply_in_either_order(tools, served, order):
+    client, h, sid, ctx, repo = served
+    edit(tools, ctx, action="replace", cell="c1", source="one()")
+    edit(tools, ctx, action="replace", cell="c3", source="three()")
+    for pid in order:
+        r = client.post(f"/api/proposals/{pid}/apply", headers=h)
+        assert r.status_code == 200, r.text
+    assert ("c1", "one()") in cells_of(repo) and ("c3", "three()") in cells_of(repo)
+
+
+def test_an_insert_and_an_edit_of_the_cell_it_follows_are_two_changes(tools, served):
+    client, h, sid, ctx, repo = served
+    edit(tools, ctx, action="insert", cell="c1", cells=[{"cell_type": "markdown", "source": "## Note"}])
+    edit(tools, ctx, action="replace", cell="c1", source="changed()")
+    assert [ctx.store.get_proposal(i).status for i in (1, 2)] == ["pending", "pending"]  # neither replaces the other
+
+
+def test_a_change_goes_out_of_date_when_its_cell_changes_on_disk(tools, served):
+    from codepilot import notebook
+    from codepilot.tools import retire_stale_proposals
+
+    client, h, sid, ctx, repo = served
+    edit(tools, ctx, action="replace", cell="c1", source="mine()")
+    edit(tools, ctx, action="replace", cell="c3", source="other()")
+    text = textfile.read(repo / "a.ipynb")
+    old, new = notebook.splice(text, {"action": "replace", "cell": "c1", "source": "jupyter_saved()"})
+    textfile.write(repo / "a.ipynb", text.replace(old, new))  # (someone else changed cell c1)
+    assert retire_stale_proposals(ctx.store, sid, ctx.root) == [1]
+    assert ctx.store.get_proposal(1).status == "outdated" and ctx.store.get_proposal(2).status == "pending"
+    r = client.post("/api/proposals/1/apply", headers=h)
+    assert r.status_code >= 400
+
+
+def test_auto_apply_writes_the_edit_and_says_so(tools, served):
+    client, h, sid, ctx, repo = served
+    ctx.auto_apply = True
+    out, err = edit(tools, ctx, action="insert", cell="", cells=[{"cell_type": "code", "source": "import os"}])
+    assert not err and out.startswith("Applied change #1 to a.ipynb (auto-apply is on")
+    assert cells_of(repo)[0][1] == "import os" and ctx.store.get_proposal(1).status == "applied"
+    assert client.post("/api/proposals/1/revert", headers=h).status_code == 200
+    assert cells_of(repo)[0][0] == "m1"
+
+
+def test_verify_applies_pending_notebook_edits_to_a_copy_and_runs_the_tests(tools, served, cfg, store):
+    from dataclasses import replace as dc_replace
+
+    from codepilot import verification
+
+    client, h, sid, ctx, repo = served
+    edit(tools, ctx, action="replace", cell="c1", source="VERIFIED = True")
+    probe = ("python3 -c \"import json,sys; nb=json.load(open('a.ipynb')); "
+             "sys.exit(0 if any('VERIFIED' in ''.join(c['source']) for c in nb['cells']) else 1)\"")
+    receipt = verification.verify_session(store, dc_replace(cfg, test_cmd=probe), sid, repo)
+    assert receipt["status"] == "pass" and receipt["proposal_ids"] == [1], receipt
+    assert ("c1", "VERIFIED = True") not in cells_of(repo)  # (a copy, not the folder)
+    edit(tools, ctx, action="replace", cell="c1", source="NOT_IT = True")  # (replaces #1: the probe now fails)
+    receipt = verification.verify_session(store, dc_replace(cfg, test_cmd=probe), sid, repo)
+    assert receipt["status"] != "pass" and receipt["proposal_ids"] == [2], receipt  # (fails with and without it)
+
+
+def test_undoing_a_turn_puts_the_notebook_back(cfg, store, served):
+    client, h, sid, ctx, repo = served
+    before = (repo / "a.ipynb").read_bytes()
+    llm = FakeLLM([[tool_use("e1", "edit_notebook", path="a.ipynb", action="replace", cell="c1", source="x = 1"),
+                    tool_use("e2", "edit_notebook", path="a.ipynb", action="delete", cell="c4")],
+                   [{"text": "Done."}]])
+    agent = Agent(cfg, store, llm=llm)
+    state = {**(store.get_session(sid).context_state or {}), "auto_apply": True}
+    store.update_session(sid, context_state=state)
+    list(agent.chat(sid, "tidy the notebook"))
+    assert [p.status for p in store.list_proposals(sid)] == ["applied", "applied"]
+    assert (repo / "a.ipynb").read_bytes() != before
+    first_message = store.messages(sid)[0][0]
+    changes = client.get(f"/api/sessions/{sid}/checkpoint", params={"mid": first_message}, headers=h).json()["changes"]
+    r = client.post(f"/api/sessions/{sid}/restore", json={"ids": [c["id"] for c in changes]}, headers=h)
+    assert r.status_code == 200, r.text
+    assert (repo / "a.ipynb").read_bytes() == before
+
+
+def test_wherever_propose_edit_is_off_edit_notebook_is_off_too(tmp_path):
+    from codepilot import modes
+
+    for m in modes.BUILTIN:
+        assert ("propose_edit" in m.blocked) == ("edit_notebook" in m.blocked), m.name
+        assert "read_notebook" not in m.blocked, m.name
+    assert {m.name for m in modes.BUILTIN if "edit_notebook" in m.blocked} == {"ask", "plan", "bughunt", "review"}
+    home = tmp_path / "home"
+    (home / "modes").mkdir(parents=True)
+    (home / "modes" / "audit.md").write_text("---\nname: audit\nblocked: propose_edit, run_command\n---\nLook only.")
+    assert {"propose_edit", "edit_notebook", "run_command"} <= modes.get("audit", None, home).blocked
+
+
+def test_in_plan_mode_an_edit_of_a_notebook_is_refused(cfg, store, repo):
+    (repo / "a.ipynb").write_text(nb_text(SAMPLE))
+    llm = FakeLLM([[tool_use("e1", "edit_notebook", path="a.ipynb", action="delete", cell="c4")], [{"text": "ok"}]])
+    agent = Agent(cfg, store, llm=llm)
+    sid = store.create_session(str(repo), "main").id
+    store.update_session(sid, mode="plan")
+    list(agent.chat(sid, "remove the last cell"))
+    assert "edit_notebook is disabled in Plan mode" in sub_result(llm.calls[1]) and not store.list_proposals(sid)
+
+
+def test_a_spec_that_isnt_approved_yet_doesnt_edit_a_notebook(cfg, store, repo):
+    from codepilot import specs
+
+    (repo / "a.ipynb").write_text(nb_text(SAMPLE))
+    spec = specs.create(repo, "nb-work", "feature", "full")
+    llm = FakeLLM([[tool_use("e1", "edit_notebook", path="a.ipynb", action="delete", cell="c4")], [{"text": "ok"}]])
+    agent = Agent(cfg, store, llm=llm)
+    sid = store.create_session(str(repo), "main").id
+    store.update_session(sid, mode="spec", context_state={"spec": spec.name})
+    list(agent.chat(sid, "remove the last cell"))
+    assert "code changes wait until the user approves the task list" in sub_result(llm.calls[1])
+    assert not store.list_proposals(sid)
+
+
+def test_the_models_propose_edit_refuses_a_notebook_and_names_the_tool(tools, ctx, repo):
+    (repo / "a.ipynb").write_text(nb_text(SAMPLE))
+    out, err = run(tools, ctx, "propose_edit", path="a.ipynb", old_text='"cells"', new_text='"cellz"')
+    assert err and "a.ipynb is a notebook: change it with edit_notebook" in out and not ctx.store.list_proposals(
+        ctx.session_id)
+    out, err = run(tools, ctx, "propose_edit", path="new.py", old_text="", new_text="x = 1\n")
+    assert not err and out.startswith("Proposed change #1 to new.py")
+
+
+def test_a_reopened_session_draws_a_notebook_change_where_it_was_proposed(cfg, store, repo):
+    from codepilot.agent import history_events
+
+    (repo / "a.ipynb").write_text(nb_text(SAMPLE))
+    llm = FakeLLM([[tool_use("e1", "edit_notebook", path="a.ipynb", action="replace", cell="c1", source="x")],
+                   [{"text": "ok"}]])
+    sid = store.create_session(str(repo), "main").id
+    list(Agent(cfg, store, llm=llm).chat(sid, "change c1"))
+    events = history_events(store, sid)
+    assert {"type": "proposal_ref", "id": 1} in events
+
+
+def test_a_summary_names_the_notebooks_changed(cfg, store, repo):
+    sid = store.create_session(str(repo), "main").id
+    old = [{"role": "assistant", "content": [{"toolUse": {"toolUseId": "t", "name": "edit_notebook",
+                                                          "input": {"path": "b.ipynb", "action": "delete"}}}]}]
+    assert "b.ipynb" in Agent(cfg, store, llm=FakeLLM([])).ctxm.working_state(sid, old)
+
+
+def test_preview_replace_leaves_a_notebook_out_and_names_it(ctx, repo):
+    from codepilot import replace
+
+    (repo / "a.ipynb").write_text(nb_text(SAMPLE))
+    (repo / "agent" / "core.py").write_text("def add(a, b):\n    return a - b  # df\n")
+    p = replace.plan(ctx, replace.Query("df"), "frame")
+    assert [c.path for c in p.changes] == ["agent/core.py"]
+    assert {"path": "a.ipynb", "why": "a notebook: change its cells in the notebook"} in p.skipped
+    none = replace.plan(ctx, replace.Query("nothing-matches-this"), "x")
+    assert not none.skipped  # (named only when it holds a match)
