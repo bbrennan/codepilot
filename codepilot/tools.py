@@ -119,7 +119,7 @@ def _folder_of(ctx: ToolContext, path: Path) -> Path:
     return next((r for r in ctx.folders if folders.inside(path, [r])), ctx.root)
 
 
-def _iter_files(ctx: ToolContext, base: Path) -> list[Path]:
+def iter_files(ctx: ToolContext, base: Path) -> list[Path]:
     """Files under base, honouring .gitignore when its folder (main or added) is a git checkout."""
     top = _folder_of(ctx, base)
     if (top / ".git").exists():
@@ -153,7 +153,7 @@ def _is_binary(path: Path) -> bool:
 
 def list_files(ctx: ToolContext, path: str = ".", pattern: str = "", limit: int = 400) -> str:
     base = ctx.resolve(path)
-    found = _iter_files(ctx, base)
+    found = iter_files(ctx, base)
     if pattern:  # about the path in its own folder (an added folder's are shown in full)
         found = [f for f in found if fnmatch.fnmatch(str(f.relative_to(_folder_of(ctx, f))), pattern)
                  or fnmatch.fnmatch(f.name, pattern)]
@@ -228,7 +228,7 @@ def _search_in(ctx: ToolContext, base: Path, regex: re.Pattern, pattern: str, gl
     if fast is not None:
         return fast
     hits: list[str] = []
-    for file in _iter_files(ctx, base):
+    for file in iter_files(ctx, base):
         rel, top = ctx.rel(file), _folder_of(ctx, file)
         mine = str(file.relative_to(top))  # the glob is about the path in its own folder, not the full path
         if glob and not (fnmatch.fnmatch(mine, glob) or fnmatch.fnmatch(file.name, glob)):
@@ -552,8 +552,8 @@ def propose_edit(ctx: ToolContext, path: str, old_text: str, new_text: str, reas
             raise ToolError(f"{path!r} does not exist; to create it pass old_text as an empty string")
         content, after = "", new_text
     rel = ctx.rel(target)
-    for older in ctx.store.list_proposals(ctx.session_id):  # a new version of the same change replaces it
-        if older.status == "pending" and older.path == rel and older.old_text == old_text:
+    for older in ctx.store.list_proposals(ctx.session_id):  # a new version of the same change replaces it (not yours)
+        if older.status == "pending" and older.path == rel and older.old_text == old_text and older.source != "user":
             ctx.store.set_proposal_status(older.id, "superseded")
             ctx.events.append({"type": "proposal", "proposal": proposal_view(ctx.store.get_proposal(older.id), "")})
     proposal = ctx.store.add_proposal(ctx.session_id, rel, old_text, new_text, reason)
@@ -569,7 +569,9 @@ def propose_edit(ctx: ToolContext, path: str, old_text: str, new_text: str, reas
         before, written = apply_proposal(ctx.root, proposal, ctx.folders)
         found = checks.quick_check(ctx.root, rel)
         ctx.store.record_applied(proposal.id, before, written, found)
-        ctx.store.take_unreported_outcomes(ctx.session_id)  # the model hears it here, not next turn
+        ctx.store.mark_reported(proposal.id)  # the model hears it here, not next turn (only this one: not yours)
+        for pid in retire_stale_proposals(ctx.store, ctx.session_id, ctx.root):  # e.g. your replacement of this file
+            ctx.events.append({"type": "proposal", "proposal": proposal_view(ctx.store.get_proposal(pid), "")})
         proposal = ctx.store.get_proposal(proposal.id)
         ctx.events.append({"type": "proposal", "proposal": proposal_view(proposal, diff)})
         note = f"\nAutomatic checks on the file found:\n{found}" if found else ""
@@ -646,7 +648,8 @@ def update_task(ctx: ToolContext, task: str, status: str, tests: list | None = N
         return already
     done = None
     if status == "done":  # only when its tests pass (task_tests.py)
-        pending = [p.id for p in ctx.store.list_proposals(ctx.session_id) if p.status == "pending"]
+        pending = [p.id for p in ctx.store.list_proposals(ctx.session_id)  # codepilot's (yours wait for you)
+                   if p.status == "pending" and p.source != "user"]
         try:
             done = task_tests.check(pending, tests, untested, detect_test_cmd(ctx.root, ctx.cfg),
                                     lambda argv: _run_command(ctx, argv, 900, "test"), ctx.root)
@@ -761,7 +764,7 @@ def unified_diff(rel: str, before: str, after: str) -> str:
 
 def proposal_view(proposal, diff: str) -> dict:
     return {"id": proposal.id, "path": proposal.path, "reason": proposal.reason, "status": proposal.status,
-            "diff": diff, "advice": proposal.advice or []}
+            "diff": diff, "advice": proposal.advice or [], "source": proposal.source}
 
 
 def apply_proposal(root: Path, proposal, added: Sequence[Path] = ()) -> tuple[str | None, str]:
@@ -780,11 +783,19 @@ def apply_proposal(root: Path, proposal, added: Sequence[Path] = ()) -> tuple[st
         content = textfile.read(target)
     except textfile.NotUTF8 as exc:  # it changed to another encoding since the proposal
         raise ToolError(f"{exc}, so the change wasn't applied: it would corrupt the file") from None
+    if _whole_file(proposal) and content != proposal.old_text:
+        raise ToolError(f"{proposal.path} changed since your preview")
     count, after = textfile.find(content, proposal.old_text, proposal.new_text)
     if count != 1:
         raise ToolError(f"{proposal.path} changed since the proposal (old text found {count} times); ask for a new one")
     textfile.write(target, after)
     return content, after
+
+
+def _whole_file(proposal) -> bool:
+    """The user's replacement (replace.py) is the whole file, before and after: it applies only to the file exactly as
+    previewed. Its old text would still be "found once" in a file with a line added before or after it."""
+    return getattr(proposal, "source", "agent") == "user"
 
 
 def can_apply(root: Path, proposal, added: Sequence[Path] = ()) -> bool:
@@ -795,9 +806,12 @@ def can_apply(root: Path, proposal, added: Sequence[Path] = ()) -> bool:
     if proposal.old_text == "":
         return not target.exists()
     try:
-        return textfile.find(textfile.read(target, errors="replace"), proposal.old_text, proposal.new_text)[0] == 1
+        content = textfile.read(target, errors="replace")
     except OSError:
         return False
+    if _whole_file(proposal):
+        return content == proposal.old_text
+    return textfile.find(content, proposal.old_text, proposal.new_text)[0] == 1
 
 
 def retire_stale_proposals(store: Store, sid: str, root: Path | None) -> list[int]:

@@ -94,6 +94,17 @@ def test_fingerprint_changes_with_the_pending_set(store, repo):
     assert verification.fingerprint([other, two]) != base
 
 
+def test_verification_is_of_codepilots_waiting_changes_not_your_replacements(store, repo):
+    """Spec search-replace: a receipt tells codepilot how "your pending changes" did, so it's of its own only, and
+    previewing a replacement doesn't make a receipt stale."""
+    sid = store.create_session(str(repo), "main").id
+    fix = pending(store, sid, "agent/core.py", "a - b", "a + b")
+    before = verification.current_fingerprint(store, sid)
+    store.add_proposal(sid, "tests/test_core.py", "x", "y", 'Replace "x" with "y"', source="user")
+    assert [p.id for p in verification.pending_of(store, sid)] == [fix.id]
+    assert verification.current_fingerprint(store, sid) == before
+
+
 def test_prepare_applies_pending_changes_to_a_copy_and_never_touches_the_workspace(store, repo, tmp_path):
     sid = store.create_session(str(repo), "main").id
     fix = pending(store, sid, "agent/core.py", "a - b", "a + b")

@@ -392,3 +392,55 @@ def test_a_name_the_filesystem_rejects_is_an_error_not_a_missing_file(ctx):
         ctx.resolve("missing.txt")
     with pytest.raises(ToolError, match="does not exist"):
         ctx.resolve("agent/core.py/below-a-file")
+
+
+# -- git-changes 5.1: Commit and Discard are the user's, never the model's -------------------------------------------
+
+
+@pytest.mark.parametrize("args", ["commit -m x", "commit -am x", "add -A", "add agent/core.py", "restore agent/core.py",
+                                  "restore --staged agent/core.py", "reset --hard", "reset -q", "rm --cached Makefile",
+                                  "update-index --index-info", "checkout -- agent/core.py"])
+def test_the_models_git_tool_still_refuses_what_the_changes_view_does(ctx, repo, args):
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "init")
+    (repo / "agent" / "core.py").write_text("changed\n")
+    before = _git(repo, "status", "--porcelain"), _git(repo, "rev-parse", "HEAD")
+    with pytest.raises(ToolError, match="read-only|only"):
+        git(ctx, args)
+    assert (_git(repo, "status", "--porcelain"), _git(repo, "rev-parse", "HEAD")) == before
+
+
+@pytest.mark.parametrize("module", ["tools.py", "gitcmd.py", "agent.py"])
+def test_nothing_the_model_can_reach_imports_the_users_git_actions(module):
+    """gitwork.py commits and discards for the user; what the model runs must not be able to grow into it."""
+    import ast
+    from pathlib import Path
+
+    import codepilot
+    tree = ast.parse((Path(codepilot.__file__).parent / module).read_text())
+    names = {a.name for n in ast.walk(tree) if isinstance(n, (ast.Import, ast.ImportFrom)) for a in n.names}
+    froms = {n.module or "" for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)}
+    assert "gitwork" not in names and not any("gitwork" in m for m in froms), module
+
+
+def test_an_auto_applied_change_puts_your_waiting_replacement_of_that_file_out_of_date(ctx):
+    """Spec search-replace: a whole-file change can't apply once anything else changed the file. Said at once, so the
+    Search view can offer to preview it again, not at a later Apply that fails."""
+    from codepilot import replace as rp
+
+    q = rp.Query("add")
+    [mine] = rp.propose(ctx, rp.plan(ctx, q, "plus", "agent/*"), rp.label(q, "plus"))
+    ctx.auto_apply = True
+    msg = propose_edit(ctx, "agent/core.py", "a - b", "a + b", "fix")
+    assert msg.startswith("Applied change")
+    assert ctx.store.get_proposal(mine.id).status == "outdated"
+    told = [e["proposal"] for e in ctx.events if e["type"] == "proposal" and e["proposal"]["id"] == mine.id]
+    assert told and told[-1]["status"] == "outdated" and told[-1]["source"] == "user"
+
+
+def test_a_new_version_of_codepilots_change_never_supersedes_yours(ctx):
+    content = (ctx.root / "agent" / "core.py").read_text()
+    mine = ctx.store.add_proposal(ctx.session_id, "agent/core.py", content, content.replace("add", "plus"),
+                                  'Replace "add" with "plus"', source="user")
+    propose_edit(ctx, "agent/core.py", content, content.replace("a - b", "a + b"), "fix")
+    assert ctx.store.get_proposal(mine.id).status == "pending"

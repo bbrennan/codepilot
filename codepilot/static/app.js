@@ -78,6 +78,9 @@ const ICONS = {
   link: '<path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/>',
 };
 const icon = (name, cls = "") => `<svg class="i ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name] || ICONS.file}</svg>`;
+// A toolbar button's words. In a narrow pane app.css hides them from view (the icon and title stand in) but not from
+// screen readers, so the button keeps its name.
+const lbl = (text) => `<span class="lbl">${text}</span>`;
 function hydrateIcons(root = document) {
   for (const el of $$("[data-icon]", root)) {
     if (el.dataset.iconDone) continue;
@@ -112,7 +115,7 @@ const ide = $("#ide");
 function setView(view, reveal = true) {
   $$("#activitybar button").forEach((b) => b.classList.toggle("on", b.dataset.view === view));
   $$(".sidebar .view").forEach((v) => v.classList.toggle("on", v.dataset.view === view));
-  if (reveal) { ide.classList.remove("no-sidebar"); store("cp-no-sidebar", "0"); }
+  if (reveal) showSidebar();
   store("cp-view", view);
   if (view === "traces") loadTraces();
   if (view === "changes") { renderProposalList(); loadGit(); }
@@ -120,14 +123,19 @@ function setView(view, reveal = true) {
   if (view === "steering") loadSteering();
   if (view === "specs") loadSpecs();
   if (view === "search") $("#grepInput").focus();
+  window.a11y?.viewChanged(); // a11y.js: which view the activity bar says is shown
 }
 $("#activitybar").addEventListener("click", (e) => {
   const b = e.target.closest("button"); if (!b) return;
-  if (b.classList.contains("on") && !ide.classList.contains("no-sidebar")) { ide.classList.add("no-sidebar"); store("cp-no-sidebar", "1"); return; }
+  if (b.classList.contains("on") && layoutShown(ide, "sidebar")) { ide.classList.add("no-sidebar"); store("cp-no-sidebar", "1"); return; }
   setView(b.dataset.view);
 });
 const toggle = (cls) => { ide.classList.toggle(cls); store("cp-" + cls, ide.classList.contains(cls) ? "1" : "0"); };
-$("#toggleSidebar").onclick = () => toggle("no-sidebar");
+// Shown by you: it stays until the window is next resized, even where it would step aside for room (layout.js).
+function showSidebar() { layoutUserShowedSidebar(ide); ide.classList.remove("no-sidebar"); store("cp-no-sidebar", "0"); }
+// The toggle (button, ⌘B) goes by what you see: a sidebar that stepped aside for room is shown, not hidden.
+const toggleSidebar = () => (layoutShown(ide, "sidebar") ? toggle("no-sidebar") : showSidebar());
+$("#toggleSidebar").onclick = toggleSidebar;
 $("#togglePanel").onclick = () => toggle("no-panel");
 $("#toggleChat").onclick = () => toggle("no-chat");
 $("#closePanel").onclick = () => toggle("no-panel");
@@ -158,6 +166,7 @@ function showPanelTab(name) {
   ide.classList.remove("no-panel"); store("cp-no-panel", "0");
   store("cp-ptab", name);
   if (name === "terminal") requestAnimationFrame(openTerminal);
+  window.a11y?.panelTabsShown(); // a11y.js
 }
 $("#clearActivity").onclick = () => { $("#activity").innerHTML = ""; state.activity = 0; $("#actCount").textContent = "0"; };
 
@@ -169,7 +178,9 @@ async function init() {
   if (store("cp-no-panel") === null) ide.classList.add("no-panel"); // closed until you open it: no empty "Activity 0"
   initLayout(); // layout.js: saved pane sizes, fitted to this window
   hydrateIcons(); renderQuick(); // before the first await, so the composer doesn't change height after first paint
-  state.cfg = await api("/api/config");
+  // The scripts after this one: a late one (the parser waits for it while /api/config answers) would be missing below.
+  [state.cfg] = await Promise.all([api("/api/config"), new Promise((ok) => (document.readyState === "loading" ? addEventListener("DOMContentLoaded", ok, { once: true }) : ok()))]);
+  pruneTabRecords(); // tabstate.js
   const c = state.cfg;
   showStaleBanner(c);
   $("#sbProvider").innerHTML = `${icon("server")}${c.provider === "bedrock" ? `bedrock · ${esc(c.region)}${c.profile ? " · " + esc(c.profile) : ""}` : `${esc(c.provider)} · ${esc(shortModel(c.models.main) || "no model set")}`}`;
@@ -178,7 +189,8 @@ async function init() {
   loadModels(false);
   if (c.eval_cmd) $("#cmdInput").value = c.eval_cmd;
   api("/api/github").then((g) => {
-    $("#sbGithub").innerHTML = g.available ? `${icon("branch")}github: ${esc(g.user)}${g.host !== "github.com" ? " @ " + esc(g.host) : ""}` : `<span title="GitHub isn't connected: ${esc(g.reason || "")}">${icon("branch")}github off</span>`;
+    $("#sbGithub").innerHTML = g.available ? `${icon("branch")}github: ${esc(g.user)}${g.host !== "github.com" ? " @ " + esc(g.host) : ""}` : `${icon("branch")}github off`;
+    $("#sbGithub").title = g.available ? "" : `GitHub isn't connected: ${g.reason || ""}`;
     $("#sbGithub").className = "sb-item"; // not connected is a state you chose, not a warning
   }).catch(() => {});
   setView(store("cp-view") || "sessions", false); // keep a hidden sidebar hidden; a first visit shows Sessions
@@ -195,7 +207,7 @@ async function init() {
 // The server keeps running the code it started with; after an update (git pull), offer to restart it.
 function showStaleBanner(c) {
   if (c && !("version" in c) && !$("#staleBanner")) { // a server from before version tracking: can't restart itself
-    document.body.insertAdjacentHTML("afterbegin", `<div class="stale-banner" id="staleBanner">${icon("refresh")}<span>The codepilot server running now is older than this page, so newer features (like queued messages) won't work. Stop it and run <span class="mono">make start</span> again (or press Ctrl+C where <span class="mono">make serve</span> runs, then start it).</span></div>`);
+    document.body.insertAdjacentHTML("afterbegin", `<div class="stale-banner" id="staleBanner">${icon("refresh")}<span>The codepilot server running now is older than this page, so newer features (like queued messages) won't work. Stop it and run <span class="mono">make start</span> again (or press ${keyLabel("ctrl+c")} where <span class="mono">make serve</span> runs, then start it).</span></div>`);
     return;
   }
   if (!c?.stale || $("#staleBanner")) return;
@@ -273,7 +285,7 @@ async function openSession(sid) {
   state.replaying = true; // (progress.js: a replayed plan doesn't switch the sidebar)
   try { for (const ev of data.events) render(ev, true); } finally { state.replaying = false; }
   // Changes are redrawn where they were proposed (proposal_ref); anything still waiting that wasn't goes last.
-  for (const p of data.proposals) if (p.status === "pending" && !$(`${CHAT_AND_PROGRESS} [data-prop="${p.id}"]`)) renderProposalCard(p);
+  for (const p of data.proposals) if (p.status === "pending" && byCodepilot(p) && !$(`${CHAT_AND_PROGRESS} [data-prop="${p.id}"]`)) renderProposalCard(p);
   state.approval = null; state.allow = data.allow || []; state.receipt = data.receipt; state.verifying = null;
   state.taint = data.taint || []; renderTaintChip();
   if (data.pending) render({ type: "approval_needed", tools: data.pending }, true);
@@ -281,11 +293,12 @@ async function openSession(sid) {
   updateBusy();
   setContext(data.context); renderUsage(data.usage); state.summary = data.summary;
   setWorkspace(data.session.repo, prevWorkspace !== (data.session.repo || ""));
+  window.searchSessionChanged?.(); // searchview.js: the box's text, searched in this session
   renderProposalList(); loadSessions(); scrollEnd(true);
   loadSteering(true);
   // As when its last turn ended: changes it left waiting carry on once reviewed, and a spec task that ended while you
   // were away ends on its card (specrun.js).
-  const waiting = data.proposals.filter((p) => p.status === "pending").map((p) => p.id);
+  const waiting = data.proposals.filter((p) => p.status === "pending" && byCodepilot(p)).map((p) => p.id); // (yours wait for you)
   if (waiting.length && !data.busy) { state.awaitingReview = sid; state.reviewBatch = new Set(data.review_batch || waiting); }
   if (!data.busy && specRunGoing()) afterSpecTurn();
   followIfRunning(sid, data.busy);
@@ -299,9 +312,9 @@ function setWorkspace(repo, changed = true) {
   $("#workspaceBtn").title = tilde(repo) || "Open folder";
   $("#explorerTitle").textContent = repo ? base(repo) : "Explorer";
   if (changed) {
-    state.tree.clear(); state.expanded.clear();
-    state.tabs = state.tabs.filter((t) => !["file", "trace", "gitdiff"].includes(t.kind));
-    if (!state.tabs.some((t) => t.id === state.active)) state.active = state.tabs[0]?.id || null;
+    saveTabs(); // tabstate.js: the folder being left keeps its tabs, an edit typed a moment ago too
+    state.tree.clear();
+    restoreTabs(repo); // tabstate.js: this folder's tabs replace the current ones (its open folders before the tree)
   }
   renderTree(); renderEditor(); loadGit(); loadWorkspaceInfo();
   if ($(".chat-empty")) renderChatEmpty();
@@ -336,17 +349,22 @@ async function fetchDir(path) {
 // ---- following the disk: the explorer and open files update when the agent, the terminal or another app
 // changes something. The page asks every 2 s (while visible) and straight after each agent step, for a stamp
 // of each folder shown and the mtime of each open file; only what changed is reloaded.
-const disk = { dirs: new Map(), busy: false, sid: null, warned: new Set() };
+const disk = { dirs: new Map(), git: new Map(), busy: false, sid: null, warned: new Set() };
 async function checkDisk() {
   if (!state.sid || !state.workspace || disk.busy || document.hidden) return;
-  if (disk.sid !== state.sid) { disk.sid = state.sid; disk.dirs.clear(); disk.warned.clear(); }
+  if (disk.sid !== state.sid) { disk.sid = state.sid; disk.dirs.clear(); disk.git.clear(); disk.warned.clear(); }
   const dirs = [...new Set([".", ...state.expanded, ...openAddedFolders()])].filter((p) => state.tree.has(p)); // (folders.js)
   const tabs = state.tabs.filter((t) => t.kind === "file" && !t.global && t.content != null && t.mtime);
   if (!dirs.length && !tabs.length) return;
   disk.busy = true;
   try {
-    const d = await api(`/api/sessions/${state.sid}/stat`, { method: "POST", body: { dirs, files: tabs.map((t) => t.path) } });
-    let treeChanged = false;
+    const git = [".", ...openAddedFolders()]; // each repository's own state (gitview.js: the marks follow it)
+    const d = await api(`/api/sessions/${state.sid}/stat`, { method: "POST", body: { dirs, files: tabs.map((t) => t.path), git } });
+    let treeChanged = false, gitChanged = false;
+    for (const [p, stamp] of Object.entries(d.git || {})) {
+      if (disk.git.has(p) && stamp !== disk.git.get(p)) gitChanged = true; // (a commit, staging or a reset)
+      disk.git.set(p, stamp);
+    }
     for (const [p, stamp] of Object.entries(d.dirs || {})) {
       if (stamp === disk.dirs.get(p)) continue;
       treeChanged = true; state.tree.delete(p); disk.dirs.delete(p);
@@ -355,6 +373,7 @@ async function checkDisk() {
     for (const tab of tabs) {
       const m = d.files?.[tab.path];
       if (m === undefined || m === tab.mtime) continue;
+      gitChanged = true; // (an edit in place changes no folder's stamp)
       if (m === null) { tab.mtime = null; if (!disk.warned.has(tab.path)) { disk.warned.add(tab.path); toast(`${tab.path} was deleted on disk.`); } continue; }
       if (tab.dirty) { // never overwrite unsaved edits; saving asks before replacing the newer file
         if (!disk.warned.has(tab.path + m)) { disk.warned.add(tab.path + m); toast(`${tab.path} changed on disk. Your unsaved edits are kept; saving will ask before overwriting.`); }
@@ -362,10 +381,11 @@ async function checkDisk() {
       }
       const f = await api(`/api/sessions/${state.sid}/files?path=${encodeURIComponent(tab.path)}`).catch(() => null);
       if (!f || f.content == null) continue;
-      Object.assign(tab, { content: f.content, mtime: f.mtime }, tab.editing ? { draft: f.content } : {});
-      if (state.active === tab.id) { const sc = $("#editor .ed-scroll")?.scrollTop; renderEditor(); const el = $("#editor .ed-scroll"); if (el && sc) el.scrollTop = sc; }
+      Object.assign(tab, { content: f.content, mtime: f.mtime, encoding: f.encoding }, tab.editing ? { draft: f.content } : {});
+      if (tab.ed) tab.ed.setText(f.content); // in the editor, in place: the caret and the scroll stay
+      else if (state.active === tab.id) renderEditor(); // (each view keeps the tab's place: place.js, or the preview's scroll)
     }
-    if (treeChanged) { await renderTree(); loadGitSoon(); }
+    if (treeChanged) { await renderTree(); loadGitSoon(); } else if (gitChanged) loadGit();
   } catch { /* the next check tries again */ }
   finally { disk.busy = false; }
 }
@@ -396,6 +416,9 @@ async function renderTree() {
   };
   await walkFolders(walk, rows); // folders.js: each of the session's folders
   el.innerHTML = rows.join("") || `<div class="empty-state">Empty folder.</div>`;
+  markTree(); // gitview.js: each changed file's letter, each folder's dot
+  saveTabsSoon(); // tabstate.js: the open folders
+  window.a11y?.treeRendered(); // a11y.js: roles, the tab stop, focus kept on the same path
 }
 $("#tree").addEventListener("click", (e) => {
   const picked = e.target.closest("[data-file],[data-dir]");
@@ -495,10 +518,10 @@ async function loadWorkspaceInfo() {
 }
 
 // ---------------------------------------------------------------- editor tabs
-function openTab(tab) {
+function openTab(tab, quiet = tabsRestoring()) { // quiet: added, not shown (tabstate.js shows the right one at the end)
   const existing = state.tabs.find((t) => t.id === tab.id);
   if (existing) Object.assign(existing, tab); else state.tabs.push(tab);
-  state.active = tab.id; renderEditor();
+  if (!quiet) { state.active = tab.id; renderEditor(); }
 }
 async function closeTab(id) {
   const i = state.tabs.findIndex((t) => t.id === id); if (i < 0) return;
@@ -511,14 +534,23 @@ async function closeTab(id) {
 function renderTabs() {
   $("#editorTabs").innerHTML = state.tabs.map((t) => `<div class="tab ${t.id === state.active ? "on" : ""} ${t.dirty ? "dirty" : ""}" data-tab="${esc(t.id)}" title="${esc((t.tip || t.title) + (t.dirty ? " (unsaved)" : ""))}">
     <span class="ticon">${t.kind === "file" ? fileIcon(t.path) : icon(t.icon || "file")}</span><span class="label">${esc(t.title)}</span>
-    <button class="icon-btn sm close" data-close="${esc(t.id)}">${icon("x")}</button></div>`).join("");
+    <button class="icon-btn sm close" data-close="${esc(t.id)}" aria-label="Close ${esc(t.title)}">${icon("x")}</button></div>`).join("");
+  $("#editorTabs .tab.on")?.scrollIntoView({ block: "nearest", inline: "nearest" }); // the tab you're on is never out of sight
+  window.a11y?.tabsRendered(); // a11y.js: a tab list, one Tab stop, focus kept on its tab
 }
+// A mouse wheel scrolls the tab strip sideways (a trackpad's sideways swipe already does).
+$("#editorTabs").addEventListener("wheel", (e) => {
+  if (e.deltaX || !e.deltaY) return;
+  e.preventDefault(); e.currentTarget.scrollLeft += e.deltaY;
+}, { passive: false });
 $("#editorTabs").addEventListener("click", (e) => {
   const c = e.target.closest("[data-close]"); if (c) { e.stopPropagation(); closeTab(c.dataset.close); return; }
   const t = e.target.closest("[data-tab]"); if (t) { state.active = t.dataset.tab; renderEditor(); }
 });
 $("#editorTabs").addEventListener("auxclick", (e) => { const t = e.target.closest("[data-tab]"); if (t && e.button === 1) closeTab(t.dataset.tab); });
 function renderEditor() {
+  unmountEditor(); // editor.js: before #editor is drawn again (the tab keeps its place as it goes)
+  saveTabsSoon(); // tabstate.js
   renderTabs();
   const tab = state.tabs.find((t) => t.id === state.active);
   const ed = $("#editor");
@@ -529,12 +561,13 @@ function renderEditor() {
   else if (tab.kind === "gitdiff") renderGitDiffTab(tab);
   else if (tab.kind === "review") renderReviewTab(tab);
   else if (tab.kind === "image") renderImageTab(tab);
+  else if (tab.kind === "binary") renderBinaryTab(tab); // filekinds.js
   else if (tab.kind === "spec") renderSpecTab(tab);
   $$("#tree .row[data-file]").forEach((r) => r.classList.toggle("on", "file:" + r.dataset.file === state.active));
+  noteRecent(tab); // palette.js: the files ⌘P starts from
 }
 function welcomeHtml() {
   const recent = (state.sessionList || []).slice(0, 5).map((s) => `<div class="link" data-open-session="${s.id}">${icon("history")}${esc(s.title || "New session")} <span class="muted">${esc(s.repo ? base(s.repo) : "")}</span></div>`).join("");
-  const mod = isMac ? "⌘" : "Ctrl+";
   const model = { ollama: "a local model (Ollama)", bedrock: "Claude via Amazon Bedrock", anthropic: "Claude via the Anthropic API",
     openai: "the OpenAI API" }[state.cfg?.provider] || "your model";
   return `<div class="ed-scroll" style="display:flex"><div class="welcome">
@@ -546,13 +579,13 @@ function welcomeHtml() {
     <div class="link" id="wFind">${icon("search")}Go to file…</div>
     ${recent ? `<h3>Recent sessions</h3>${recent}` : ""}
     <h3>Shortcuts</h3>
-    <div class="kbd-grid"><kbd>Ctrl+\`</kbd><span>Terminal</span><kbd>${mod}P</kbd><span>Go to file</span><kbd>${mod}B</kbd><span>Toggle sidebar</span><kbd>${mod}J</kbd><span>Toggle bottom panel</span><kbd>${mod}L</kbd><span>Focus chat</span><kbd>Alt+W</kbd><span>Close tab</span><kbd>@</kbd><span>Reference a file in chat</span></div>
+    <div class="kbd-grid"><kbd>${keyLabel("ctrl+`")}</kbd><span>Terminal</span><kbd>${keyLabel("mod+p")}</kbd><span>Go to file</span><kbd>${keyLabel("mod+b")}</kbd><span>Toggle sidebar</span><kbd>${keyLabel("mod+j")}</kbd><span>Toggle bottom panel</span><kbd>${keyLabel("mod+l")}</kbd><span>Focus chat, adding selected lines</span><kbd>${keyLabel("alt+w")}</kbd><span>Close tab</span><kbd>@</kbd><span>Reference a file in chat</span></div>
   </div></div>`;
 }
 function bindWelcome() {
   $("#wOpen") && ($("#wOpen").onclick = openFolder);
   $("#wNew") && ($("#wNew").onclick = () => newSession());
-  $("#wFind") && ($("#wFind").onclick = openPalette);
+  $("#wFind") && ($("#wFind").onclick = () => openPalette()); // (palette.js loads after this file)
   $$("[data-open-session]").forEach((el) => (el.onclick = () => openSession(el.dataset.openSession)));
 }
 
@@ -561,7 +594,7 @@ async function openFile(path, line, view) { // view: "preview" opens Markdown re
   if (!state.sid || !state.workspace) return toast("Open a folder first.", true);
   const id = "file:" + path;
   const existing = state.tabs.find((t) => t.id === id);
-  if (existing && existing.content != null) { if (view) { existing.view = view; if (view === "preview" && existing.editing) existing.editPreview = true; } existing.flash = line || null; if (line) existing.sel = null; state.active = id; renderEditor(); return; }
+  if (existing && existing.content != null) { if (view) { existing.view = view; if (view === "preview" && existing.editing) existing.editPreview = true; } existing.flash = line || null; if (line) { existing.sel = null; existing.topLine = jumpTop(line); } state.active = id; renderEditor(); return; }
   if (/\.(png|jpe?g|gif|webp|svg|ico|bmp|avif)$/i.test(path)) { // images: show the image, not its bytes
     openTab({ id, kind: "image", path, title: base(path), tip: path });
     return;
@@ -569,7 +602,8 @@ async function openFile(path, line, view) { // view: "preview" opens Markdown re
   try {
     const d = await api(`/api/sessions/${state.sid}/files?path=${encodeURIComponent(path)}`);
     if (d.entries) { state.expanded.add(path); setView("explorer"); renderTree(); return; }
-    openTab({ id, kind: "file", path: d.path, title: base(d.path), tip: d.path, content: d.content, mtime: d.mtime, flash: line || null, sel: null, ...(view ? { view } : {}) });
+    if (d.binary) { openTab({ id, kind: "binary", path: d.path, title: base(d.path), tip: d.path, size: d.size }); return; } // filekinds.js
+    openTab({ id, kind: "file", path: d.path, title: base(d.path), tip: d.path, content: d.content, mtime: d.mtime, encoding: d.encoding, flash: line || null, topLine: line ? jumpTop(line) : 1, sel: null, ...(view ? { view } : {}) });
   } catch (err) { toast(err.message, true); }
 }
 function highlight(text, path) {
@@ -588,28 +622,30 @@ function renderFileTab(tab) {
   const selLabel = sel ? (sel.a === sel.b ? `line ${sel.a}` : `lines ${sel.a}–${sel.b}`) : "";
   const parts = tab.path.split("/");
   $("#editor").innerHTML = `<div class="ed-bar"><span class="crumbs">${parts.slice(0, -1).map(esc).join(" › ")}${parts.length > 1 ? " › " : ""}<b>${esc(parts.at(-1))}</b></span>
-      <span class="spacer"></span><span class="muted">${selLabel ? selLabel.replace("lines", "L").replace("line", "L") : lines.length + " lines"}</span>
-      <button class="btn" id="fAdd" title="Reference in chat">${icon("at")}${sel ? "Add lines" : "Add to chat"}</button>
-      <button class="btn" id="fAsk">${icon("sparkle")}Ask</button>
+      <span class="spacer"></span><span class="muted ed-count">${selLabel ? selLabel.replace("lines", "L").replace("line", "L") : lines.length === 1 ? "1 line" : lines.length + " lines"}</span>
+      <button class="btn" id="fAdd" title="Reference in chat">${icon("at")}${lbl(sel ? "Add lines" : "Add to chat")}</button>
+      <button class="btn" id="fAsk" title="Ask codepilot about this file">${icon("sparkle")}${lbl("Ask")}</button>
       ${isMarkdown(tab.path) ? viewSwitch("source") : ""}
-      ${tab.readonly ? `<span class="muted" title="Edit it in its own tool's folder">read-only</span>` : `<button class="btn" id="fEdit" title="Edit this file">${icon("edit")}Edit</button>`}
+      ${tab.readonly ? `<span class="muted" title="Edit it in its own tool's folder">read-only</span>` : tab.encoding ? "" : `<button class="btn" id="fEdit" title="Edit this file">${icon("edit")}${lbl("Edit")}</button>`}
       <button class="btn ghost" id="fCopy" title="Copy path (right-click a file for more)">${icon("copy")}</button>
-      <button class="btn ghost" id="fReload" title="Reload from disk">${icon("refresh")}</button></div>
+      <button class="btn ghost" id="fReload" title="Reload from disk">${icon("refresh")}</button></div>${encodingNote(tab)}
     <div class="ed-scroll" id="edScroll"><div class="code-view">
-      <div class="gutter" id="gutter">${lines.map((_, i) => `<div data-ln="${i + 1}" class="${sel && i + 1 >= sel.a && i + 1 <= sel.b ? "sel" : ""}">${i + 1}</div>`).join("")}</div>
+      <div class="gutter" id="gutter" title="Click to reference this line in chat; Shift-click for a range">${lines.map((_, i) => `<div data-ln="${i + 1}" class="${sel && i + 1 >= sel.a && i + 1 <= sel.b ? "sel" : ""}">${i + 1}</div>`).join("")}</div>
       <div class="code-wrap" id="codeWrap"><pre><code>${highlight(lines.join("\n"), tab.path)}</code></pre></div></div></div>`;
   const wrap = $("#codeWrap");
   const addHl = (a, b, cls) => wrap.insertAdjacentHTML("afterbegin", `<div class="line-hl ${cls}" style="top:${6 + (a - 1) * 20}px;height:${(b - a + 1) * 20}px"></div>`);
   if (sel) addHl(sel.a, sel.b, "");
-  if (tab.flash) { addHl(tab.flash, tab.flash, "flash"); requestAnimationFrame(() => { $("#edScroll").scrollTop = Math.max(0, (tab.flash - 8) * 20); }); }
+  if (tab.flash) addHl(tab.flash, tab.flash, "flash");
+  keepPlace(tab, $("#edScroll")); // place.js: where this tab was, in the view or the editor
   $("#gutter").onclick = (e) => {
     const ln = +e.target.dataset.ln; if (!ln) return;
     if (e.shiftKey && tab.sel) tab.sel = { a: Math.min(tab.sel.a, ln), b: Math.max(tab.sel.b, ln) };
     else tab.sel = tab.sel && tab.sel.a === ln && tab.sel.b === ln ? null : { a: ln, b: ln };
     tab.flash = null; const st = $("#edScroll").scrollTop; renderFileTab(tab); $("#edScroll").scrollTop = st;
   };
-  const ref = () => tab.path + (tab.sel ? `:${tab.sel.a}${tab.sel.b !== tab.sel.a ? "-" + tab.sel.b : ""}` : "");
-  $("#fAdd").onclick = () => insertRef(ref());
+  const range = () => (tab.sel ? `:${tab.sel.a}${tab.sel.b !== tab.sel.a ? "-" + tab.sel.b : ""}` : "");
+  const ref = () => tab.path + range();
+  $("#fAdd").onclick = () => insertRef(tab.path, range());
   $("#fCopy").onclick = () => copyText(ref());
   $(".crumbs").title = "Right-click for path options";
   $(".crumbs").oncontextmenu = (e) => { e.preventDefault(); showMenu(e.clientX, e.clientY, pathMenu(tab.path, false)); };
@@ -684,7 +720,7 @@ async function renderMermaid(root) {
   }
 }
 function viewSwitch(current) {
-  return `<span class="seg" role="group" aria-label="View"><button class="${current === "preview" ? "on" : ""}" data-view-mode="preview">Preview</button><button class="${current === "source" ? "on" : ""}" data-view-mode="source">Source</button></span>`;
+  return `<span class="seg" role="group" aria-label="View"><button class="${current === "preview" ? "on" : ""}" data-view-mode="preview" title="Preview">${icon("eye")}${lbl("Preview")}</button><button class="${current === "source" ? "on" : ""}" data-view-mode="source" title="Source">${icon("file")}${lbl("Source")}</button></span>`;
 }
 function bindViewSwitch(tab) {
   $$("#editor [data-view-mode]").forEach((b) => (b.onclick = () => { tab.view = b.dataset.viewMode; renderEditor(); }));
@@ -693,8 +729,8 @@ function renderDocTab(tab) {
   const parts = tab.path.split("/");
   $("#editor").innerHTML = `<div class="ed-bar"><span class="crumbs">${parts.slice(0, -1).map(esc).join(" › ")}${parts.length > 1 ? " › " : ""}<b>${esc(parts.at(-1))}</b></span>
       <span class="spacer"></span>${viewSwitch("preview")}
-      ${tab.readonly ? `<span class="muted">read-only</span>` : `<button class="btn" id="fEdit" title="Edit this file">${icon("edit")}Edit</button>`}
-      ${tab.global || tab.readonly ? "" : `<button class="btn" id="fAdd" title="Reference in chat">${icon("at")}Add to chat</button>`}
+      ${tab.readonly ? `<span class="muted">read-only</span>` : `<button class="btn" id="fEdit" title="Edit this file">${icon("edit")}${lbl("Edit")}</button>`}
+      ${tab.global || tab.readonly ? "" : `<button class="btn" id="fAdd" title="Reference in chat">${icon("at")}${lbl("Add to chat")}</button>`}
       <button class="btn ghost" id="fReload" title="Reload from disk">${icon("refresh")}</button></div>
     <div class="ed-scroll doc-scroll" id="edScroll"><article class="md-doc" id="docBody">${renderDoc(tab.content, dirOf(tab.path))}</article></div>`;
   bindViewSwitch(tab);
@@ -707,8 +743,8 @@ function renderDocTab(tab) {
 }
 function renderImageTab(tab) {
   const url = `/api/sessions/${state.sid}/raw?path=${encodeURIComponent(tab.path)}`;
-  $("#editor").innerHTML = `<div class="ed-bar"><span class="crumbs"><b>${esc(tab.path)}</b></span><span class="spacer"></span><span class="muted" id="imgSize"></span>
-      <button class="btn" id="fAdd" title="Attach to your next message">${icon("at")}Add to chat</button></div>
+  $("#editor").innerHTML = `<div class="ed-bar"><span class="crumbs"><b>${esc(tab.path)}</b></span><span class="spacer"></span><span class="muted ed-count" id="imgSize"></span>
+      <button class="btn" id="fAdd" title="Attach to your next message">${icon("at")}${lbl("Add to chat")}</button></div>
     <div class="ed-scroll img-view"><img src="${esc(url)}" alt="${esc(tab.path)}" id="imgView"></div>`;
   $("#imgView").onload = (e) => { $("#imgSize").textContent = `${e.target.naturalWidth} × ${e.target.naturalHeight}`; };
   $("#imgView").onerror = () => { $("#imgSize").textContent = "can't be shown"; };
@@ -726,46 +762,40 @@ $("#editor").addEventListener("click", (e) => {
 // edit mode: a plain-text editor with Save (⌘S), dirty tracking and a check for changes made on disk
 function editFile(id) {
   if (state.changingFolders) return toast("Changing the session's folders: edit once that's done.", true); // folders.js
-  const t = state.tabs.find((x) => x.id === id); if (!t || t.content == null) return;
+  const t = state.tabs.find((x) => x.id === id); if (!t || t.content == null || !editable(t)) return; // filekinds.js
   t.editing = true; if (t.draft == null) t.draft = t.content;
   state.active = id; renderEditor();
 }
-function indentUnit(text) { return /^\t/m.test(text) ? "\t" : "    "; }
 function setDirty(tab) {
   const dirty = tab.draft != null && tab.draft !== tab.content;
   if (dirty !== !!tab.dirty) { tab.dirty = dirty; renderTabs(); }
   const st = $("#edState"); if (st) st.textContent = dirty ? "Unsaved changes" : "Saved";
+  saveTabsSoon(); // tabstate.js: the draft
 }
 function renderEditTab(tab) {
   const parts = tab.path.split("/");
-  const mod = isMac ? "⌘" : "Ctrl+";
   $("#editor").innerHTML = `<div class="ed-bar"><span class="crumbs">${parts.slice(0, -1).map(esc).join(" › ")}${parts.length > 1 ? " › " : ""}<b>${esc(parts.at(-1))}</b></span>
-      <span class="spacer"></span><span class="muted" id="edState">${tab.dirty ? "Unsaved changes" : "Editing"}</span>
-      ${isMarkdown(tab.path) ? `<button class="btn" id="fEditPreview" title="See the draft rendered">${icon(tab.editPreview ? "edit" : "eye")}${tab.editPreview ? "Back to editing" : "Preview"}</button>` : ""}
-      <button class="btn primary" id="fSave" title="Save (${mod}S)">${icon("check")}Save</button>
-      <button class="btn" id="fDone" title="Back to the highlighted view">Done</button></div>
-    ${tab.editPreview ? `<div class="ed-scroll doc-scroll"><article class="md-doc" id="docBody">${renderDoc(tab.draft ?? tab.content, dirOf(tab.path))}</article></div>` : `<textarea class="code-edit" id="codeEdit" spellcheck="false" autocapitalize="off" autocomplete="off" wrap="off" aria-label="Edit ${esc(tab.path)}"></textarea>`}`;
+      <span class="spacer"></span><span class="muted ed-count" id="edState">${tab.dirty ? "Unsaved changes" : "Editing"}</span>
+      ${isMarkdown(tab.path) ? `<button class="btn" id="fEditPreview" title="See the draft rendered">${icon(tab.editPreview ? "edit" : "eye")}${lbl(tab.editPreview ? "Back to editing" : "Preview")}</button>` : ""}
+      <button class="btn primary" id="fSave" title="Save (${keyLabel("mod+s")})">${icon("check")}${lbl("Save")}</button>
+      <button class="btn" id="fDone" title="Back to the highlighted view">${icon("x")}${lbl("Done")}</button></div>
+    ${tab.editPreview ? `<div class="ed-scroll doc-scroll"><article class="md-doc" id="docBody">${renderDoc(tab.draft ?? tab.content, dirOf(tab.path))}</article></div>` : `<div class="code-edit" id="codeEdit"></div>`}`;
   $("#fEditPreview") && ($("#fEditPreview").onclick = () => { tab.editPreview = !tab.editPreview; renderEditor(); });
   $("#fSave").onclick = () => saveFile(tab);
   if (tab.editPreview) { renderMermaid($("#docBody")); $("#fDone").onclick = () => { tab.editPreview = false; renderEditor(); }; return; }
-  const ta = $("#codeEdit");
-  ta.value = tab.draft ?? tab.content;
-  ta.readOnly = !!state.changingFolders; // (folders.js: the session reloads once its folders change)
-  const caret = Math.min(tab.caret ?? 0, ta.value.length);
-  ta.focus(); ta.setSelectionRange(caret, caret);
-  if (tab.scroll) ta.scrollTop = tab.scroll;
-  ta.oninput = () => { tab.draft = ta.value; setDirty(tab); };
-  ta.onblur = () => { tab.caret = ta.selectionStart; tab.scroll = ta.scrollTop; };
-  ta.onkeydown = (e) => {
-    if (e.key === "Tab" && !e.shiftKey && !e.metaKey && !e.ctrlKey) {
-      e.preventDefault(); if (ta.readOnly) return; // setRangeText would write into a locked editor
-      ta.setRangeText(indentUnit(tab.content), ta.selectionStart, ta.selectionEnd, "end"); ta.oninput();
-    }
-  };
-  $("#fSave").onclick = () => saveFile(tab);
+  // editor.js: loaded on the first Edit. Mounted only if this is still what #editor shows once it has loaded.
+  const host = $("#codeEdit");
+  loadEditor().then(() => {
+    if (!host.isConnected) return;
+    mountEditor(host, tab, { readOnly: !!state.changingFolders, // (folders.js: the session reloads once its folders change)
+      change: (text) => { tab.draft = text; setDirty(tab); } }).focus();
+  }, (err) => {
+    toast(`The editor couldn't load (${err.message}). Try Edit again.`, true);
+    tab.editing = false; if (state.active === tab.id) renderEditor();
+  });
   $("#fDone").onclick = async () => {
-    if (tab.dirty && !(await confirmDialog(`Discard changes to ${tab.title}?`, "Save first to keep them.", "Discard"))) return;
-    tab.editing = false; tab.draft = null; tab.dirty = false; renderEditor();
+    if (tab.dirty && !(await confirmDialog(`Discard changes to ${tab.title}?`, "Save first to keep them.", "Discard"))) { tab.ed?.focus(); return; }
+    tab.editing = false; tab.draft = null; tab.dirty = false; tab.caret = null; renderEditor(); // next Edit: caret where you read
   };
 }
 async function saveFile(tab, force = false) {
@@ -773,8 +803,9 @@ async function saveFile(tab, force = false) {
   try {
     const d = tab.global
       ? await api("/api/steering/global", { method: "PUT", body: { name: tab.global, content: tab.draft, base_mtime: tab.mtime, force } })
-      : await fsApi({ op: "save", path: tab.path, content: tab.draft, base_mtime: tab.mtime, force });
-    tab.content = tab.draft; tab.mtime = d.mtime; setDirty(tab);
+      : await fsApi(tab.missing ? { op: "new_file", path: tab.path, content: tab.draft } // (tabstate.js: deleted since)
+        : { op: "save", path: tab.path, content: tab.draft, base_mtime: tab.mtime, force });
+    tab.content = tab.draft; tab.mtime = d.mtime; tab.missing = false; setDirty(tab);
     toast(`Saved ${tab.path}`); loadGit();
     if (tab.global || tab.path.startsWith(".codepilot/steering/")) loadSteering();
   } catch (err) {
@@ -802,8 +833,8 @@ function renderTraceTab(tab) {
     const tip = `${s.name}\n+${fmtMs(s.start_ms - t0)} · ${fmtMs(s.duration_ms)}${s.status ? "\n" + s.status : ""}\n${JSON.stringify(s.attrs, null, 1)}`;
     return `<div class="tl-row" title="${esc(tip)}"><span class="tl-name ${s.error ? "err" : ""}">${esc(s.name)}</span><div class="tl-track"><div class="tl-bar ${s.error ? "err" : ""}" style="left:${left}%;width:${Math.max(width, 0.5)}%"></div></div><span class="tl-dur">${fmtMs(s.duration_ms)}</span></div>`;
   }).join("");
-  $("#editor").innerHTML = `<div class="ed-bar"><span class="crumbs"><b>${esc(tab.path)}</b></span><span class="spacer"></span><span class="muted">${fmtBytes(d.size)}</span>
-      <button class="btn primary" id="tAsk">${icon("sparkle")}Ask codepilot about this trace</button><button class="btn" id="tRef">${icon("at")}Add to chat</button></div>
+  $("#editor").innerHTML = `<div class="ed-bar"><span class="crumbs"><b>${esc(tab.path)}</b></span><span class="spacer"></span><span class="muted ed-count">${fmtBytes(d.size)}</span>
+      <button class="btn primary" id="tAsk" title="Ask codepilot about this trace">${icon("sparkle")}${lbl("Ask codepilot about this trace")}</button><button class="btn" id="tRef" title="Reference in chat">${icon("at")}${lbl("Add to chat")}</button></div>
     <div class="ed-scroll"><div class="trace-view">
       <div class="stats"><div class="stat"><b>${o.records}</b><span>records</span></div><div class="stat"><b>${spans.length}</b><span>spans</span></div>
         <div class="stat"><b style="color:${o.errors ? "var(--err)" : "inherit"}">${o.errors}</b><span>errors</span></div><div class="stat"><b>${spans.length ? fmtMs(total) : "—"}</b><span>duration</span></div></div>
@@ -848,13 +879,12 @@ function renderReviewBar() {
   const bar = $("#reviewBar"); if (!bar) return;
   const pend = [...state.proposals.values()].filter((p) => p.status === "pending");
   const ap = state.approval;
-  const mod = isMac ? "⌘" : "Ctrl+";
   let html = "";
   if (ap) {
     const rule = ap.tools.length === 1 ? ap.tools[0].allow : null;
     // The buttons sit on the title line so the command gets the full width (and scrolls if it's long).
     html += `<div class="rb-row rb-approval">${icon("alert")}<div class="rb-main"><div class="rb-head"><b>Run ${ap.tools.length > 1 ? "these" : "this"}?</b><span class="spacer"></span>
-      <div class="rb-acts"><button class="btn primary" id="rbApprove" title="${mod}Enter">${icon("check")}Run <kbd>${mod}⏎</kbd></button><button class="btn" id="rbDeny">Deny</button></div></div>${ap.tools.map((t) => `<code class="rb-cmd">${esc(t.command)}</code>${warningLines(t)}`).join("")}
+      <div class="rb-acts"><button class="btn primary" id="rbApprove" title="${keyLabel("mod+enter")}">${icon("check")}Run <kbd>${keyLabel("mod+enter")}</kbd></button><button class="btn" id="rbDeny">Deny</button></div></div>${ap.tools.map((t) => `<code class="rb-cmd">${esc(t.command)}</code>${warningLines(t)}`).join("")}
       ${rule ? `<label class="toggle rb-allow" title="Run commands starting with this without asking, for the rest of this session. Commands that chain or redirect (;, &&, |, >) always ask."><input type="checkbox" id="rbAllow"><span>always allow <code>${esc(rule.prefix)}</code> in this session</span></label>` : ""}</div></div>`;
   }
   if (pend.length) {
@@ -866,10 +896,12 @@ function renderReviewBar() {
   bar.innerHTML = html; bar.hidden = !html; bindReceipt(bar);
   if (ap) { $("#rbApprove").onclick = () => decideApproval(true); $("#rbDeny").onclick = () => decideApproval(false); }
   if (pend.length) {
-    $("#rbReview").onclick = () => openReview(pend[0].id);
+    $("#rbReview").onclick = () => { openReview(pend[0].id); window.a11y?.focus(".rv-item.on"); }; // (where j, k, a and r act)
     $("#rbApplyAll").onclick = () => bulkProposals("apply");
     $("#rbRejectAll").onclick = () => bulkProposals("reject");
   }
+  window.gitBusyChanged?.(); // gitview.js: a turn waiting for approval hasn't finished, so Commit waits too
+  window.replaceChangesChanged?.(); // searchview.js: a replacement of yours that went out of date says so
 }
 // When you've decided every change codepilot was waiting on (and applied at least one), it carries on by itself.
 const REVIEW_DONE = "I've reviewed your proposed changes (the outcome of each is above). Continue: verify what was applied, for example by running the relevant tests, then carry on with the task. If nothing is left to do, say so briefly.";
@@ -877,7 +909,7 @@ function maybeResumeAfterReview() {
   const sid = state.sid;
   if (!sid || state.awaitingReview !== sid || state.streams.has(sid) || state.approval) return;
   const props = [...state.proposals.values()];
-  if (props.some((p) => p.status === "pending")) return;
+  if (props.some((p) => p.status === "pending" && byCodepilot(p))) return; // (your replacements are yours to decide)
   state.awaitingReview = null;
   if (!props.some((p) => p.status === "applied" && state.reviewBatch?.has(p.id))) { // all rejected: wait for you
     if (specRunGoing()) afterSpecTurn(); // specrun.js: its task ends there, not waiting for a review that's done
@@ -895,6 +927,7 @@ function decideApproval(approve) {
   const remember = approve && !!$("#rbAllow")?.checked;
   const tools = state.approval.tools;
   state.approval = null; renderReviewBar();
+  for (const t of tools) approve ? stepApproved(state.toolEls.get(t.id)) : stepDenied(state.toolEls.get(t.id), t); // steps.js
   const row = $("#transcript .wait-row.waiting");
   if (row) { row.classList.remove("waiting"); row.classList.add(approve ? "approved" : "denied"); row.innerHTML = `${icon(approve ? "check" : "x")}<span>${approve ? "Approved" : "Denied"}: ${cmdCodes(tools)}${remember ? ` · always allowed <code>${esc(tools[0].allow.prefix)}</code> this session` : ""}</span>`; }
   streamTo(state.sid, `/api/sessions/${state.sid}/approve`, { approve, remember });
@@ -914,13 +947,18 @@ async function proposalAction(p, action) {
     for (const o of r.outdated || []) { state.proposals.set(o.id, o); refreshProposalViews(o.id); }
     if (action === "apply" && r.checks) activity("error", "checks", r.path, r.checks);
     return true;
-  } catch (err) { toast(`#${p.id} ${p.path}: ${err.message}`, true); if (action === "apply") p.status = "failed"; return false; }
+  } catch (err) { toast(`#${p.id} ${p.path}: ${err.message}`, true, window.replaceFailAction?.(p)); if (action === "apply") p.status = p.source === "user" && err.status === 409 ? "outdated" : "failed"; return false; }
 }
 async function bulkProposals(action) {
-  const pend = [...state.proposals.values()].filter((p) => p.status === "pending");
+  const waiting = [...state.proposals.values()].filter((p) => p.status === "pending");
+  const pend = window.applyOrder?.(waiting) ?? waiting; // searchview.js: codepilot's first, then yours
   let ok = 0;
-  for (const p of pend) { if (await proposalAction(p, action)) ok++; refreshProposalViews(p.id); }
+  for (const p of pend) {
+    if (state.proposals.get(p.id)?.status !== "pending") continue; // went out of date as an earlier one was applied
+    if (await proposalAction(p, action)) ok++; refreshProposalViews(p.id);
+  }
   toast(`${action === "apply" ? "Applied" : "Rejected"} ${ok} of ${pend.length} change${pend.length > 1 ? "s" : ""}`);
+  if (action === "apply") window.afterApplyAll?.(pend); // searchview.js: yours that went out of date, to preview again
   loadGit(); reloadOpenFiles(pend);
 }
 function reloadOpenFiles(props) {
@@ -946,10 +984,11 @@ function renderReviewTab(tab) {
       ${list.map((x) => `<div class="rv-item ${x.id === p.id ? "on" : ""}" data-rv="${x.id}">${fileIcon(x.path)}<div class="rv-name"><span>${esc(base(x.path))}</span><span class="muted">${esc(dirOf(x.path))}</span></div>${depMark(x)}${diffStat(x.diff).html}<span class="status ${x.status}">${x.status}</span></div>`).join("")}
       <div class="rv-receipt">${receiptHtml()}</div>
       <div class="hint rv-keys"><kbd>j</kbd>/<kbd>k</kbd> move · <kbd>a</kbd> apply · <kbd>r</kbd> reject</div></div>
-    <div class="rv-main"><div class="ed-bar"><span class="crumbs"><b>${esc(p.path)}</b> <span class="muted">#${p.id}</span></span><span class="muted rv-reason">${esc(p.reason || "")}</span><span class="spacer"></span>${propActions(p)}<button class="icon-btn" id="rvOpen" title="Open file" aria-label="Open file">${icon("file")}</button></div>
+    <div class="rv-main"><div class="ed-bar"><span class="crumbs"><b>${esc(p.path)}</b> <span class="muted">#${p.id}</span></span><span class="muted rv-reason">${esc(p.reason || "")}</span><span class="spacer"></span><span class="rv-acts">${propActions(p)}<button class="icon-btn" id="rvOpen" title="Open file" aria-label="Open file">${icon("file")}</button></span></div>
       ${depAdvice(p)}${receiptFindings(p.path)}<div class="ed-scroll">${diffHtml(p.diff)}</div>
       <div class="rv-ask"><textarea class="field" id="rvAsk" rows="2" placeholder="Ask for a change to this, e.g. &quot;keep the old name as an alias&quot;"></textarea><button class="btn" id="rvAskBtn">${icon("send")}Send</button></div></div></div>`;
   bindReceipt($("#editor"));
+  $(".rv-item.on").scrollIntoView({ block: "nearest" }); // (a redraw starts the list at the top: j and k keep it in view)
   $(".rv-list").onclick = (e) => { const it = e.target.closest("[data-rv]"); if (it) { tab.sel = +it.dataset.rv; renderReviewTab(tab); } };
   $("#rvOpen").onclick = () => openFile(p.path);
   $("#rvApplyAll") && ($("#rvApplyAll").onclick = () => bulkProposals("apply"));
@@ -959,7 +998,9 @@ function renderReviewTab(tab) {
 }
 function reviewKeys(e) {
   const tab = state.tabs.find((t) => t.id === "review");
-  if (!tab || state.active !== "review" || e.target.closest("input,textarea,select") || e.metaKey || e.ctrlKey || e.altKey) return false;
+  // Only from the Review itself or the page: in the tree, a tab strip, a menu or a dialog, these keys are theirs.
+  const where = e.target === document.body || e.target.closest(".review");
+  if (!tab || state.active !== "review" || !where || e.target.closest("input,textarea,select") || e.metaKey || e.ctrlKey || e.altKey) return false;
   const list = reviewList(), i = list.findIndex((p) => p.id === tab.sel), p = list[i];
   if (e.key === "j" || e.key === "ArrowDown") { tab.sel = list[Math.min(i + 1, list.length - 1)]?.id; renderReviewTab(tab); return true; }
   if (e.key === "k" || e.key === "ArrowUp") { tab.sel = list[Math.max(i - 1, 0)]?.id; renderReviewTab(tab); return true; }
@@ -973,39 +1014,18 @@ function reviewKeys(e) {
   return false;
 }
 
-async function openGitDiff() {
+async function openGitDiff(path) { // path: a file to scroll to (gitview.js: a deleted one); none from the list's own row
   const g = await api(`/api/sessions/${state.sid}/git`).catch(() => null);
   if (!g || !g.git) return toast("Not a git repository.", true);
-  openTab({ id: "gitdiff", kind: "gitdiff", icon: "branch", title: "Working tree", data: g });
+  openTab({ id: "gitdiff", kind: "gitdiff", icon: "branch", title: "Working tree", data: g, path: path || null });
 }
 function renderGitDiffTab(tab) {
   const g = tab.data;
   $("#editor").innerHTML = `<div class="ed-bar"><span class="crumbs">${icon("branch")} <b>${esc(g.branch)}</b> · uncommitted changes</span><span class="spacer"></span><button class="btn ghost" id="gReload">${icon("refresh")}</button></div>
-    <div class="ed-scroll">${g.diff.trim() ? diffHtml(g.diff) : `<div class="empty-state">No unstaged changes.</div>`}</div>`;
+    <div class="ed-scroll">${g.diff.trim() ? diffHtml(g.diff) : `<div class="empty-state">No changes to tracked files since the last commit.</div>`}</div>`;
   $("#gReload").onclick = async () => { tab.data = await api(`/api/sessions/${state.sid}/git`); renderEditor(); };
+  if (tab.path) [...$$("#editor .f")].find((f) => f.textContent === tab.path)?.scrollIntoView({ block: "start" });
 }
-
-// ---------------------------------------------------------------- search view
-const runGrep = debounce(async () => {
-  const q = $("#grepInput").value.trim();
-  if (!q || !state.sid) { $("#grepResults").innerHTML = ""; $("#grepStatus").textContent = ""; return; }
-  $("#grepStatus").textContent = "Searching…";
-  try {
-    const d = await api(`/api/sessions/${state.sid}/grep?q=${encodeURIComponent(q)}&glob=${encodeURIComponent($("#grepGlob").value.trim())}`);
-    const byFile = new Map();
-    for (const r of d.results) { if (!byFile.has(r.path)) byFile.set(r.path, []); byFile.get(r.path).push(r); }
-    $("#grepStatus").textContent = `${d.results.length} result${d.results.length === 1 ? "" : "s"} in ${byFile.size} file${byFile.size === 1 ? "" : "s"}${d.truncated ? " (limited)" : ""}`;
-    let rx; try { rx = new RegExp(q, "gi"); } catch { rx = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi"); }
-    $("#grepResults").innerHTML = [...byFile].map(([path, hits]) => `<div class="grep-file"><div class="row" data-gfile="${esc(path)}">${fileIcon(path)}<span class="name">${esc(base(path))}</span><span class="meta">${esc(dirOf(shownPath(path)))}</span></div>
-      ${hits.map((h) => `<div class="grep-hit" data-gpath="${esc(h.path)}" data-gline="${h.line}"><b>${h.line}</b>${esc(h.text.trim()).replace(rx, (m) => `<mark>${m}</mark>`)}</div>`).join("")}</div>`).join("");
-  } catch (err) { $("#grepStatus").textContent = err.message; }
-}, 250);
-$("#grepInput").addEventListener("input", runGrep);
-$("#grepGlob").addEventListener("input", runGrep);
-$("#grepResults").addEventListener("click", (e) => {
-  const h = e.target.closest("[data-gpath]"); if (h) return openFile(h.dataset.gpath, +h.dataset.gline);
-  const f = e.target.closest("[data-gfile]"); if (f) openFile(f.dataset.gfile);
-});
 
 // ---------------------------------------------------------------- traces view
 async function loadTraces() {
@@ -1030,25 +1050,21 @@ $("#traceList").addEventListener("click", (e) => { const r = e.target.closest("[
 function renderProposalList() {
   const list = [...state.proposals.values()].reverse();
   const pending = list.filter((p) => p.status === "pending").length;
-  $("#changesBadge").hidden = !pending; $("#changesBadge").textContent = pending;
+  $("#changesBadge").hidden = !pending; $("#changesBadge").textContent = pending; window.a11y?.viewChanged(); // (its name and count)
+  $("#proposalsHead").textContent = list.some((p) => !byCodepilot(p)) ? "Waiting for review" : "Proposed by codepilot";
   $("#proposalList").innerHTML = list.map((p) => `<div class="row" data-prop-open="${p.id}">${icon("diff")}<span class="name">${esc(base(p.path))} <span class="muted">#${p.id}</span></span>${p.status === "applied" ? `<button class="icon-btn sm hover-act" data-revert="${p.id}" title="Undo">${icon("history")}</button>` : ""}<span class="status ${p.status}">${p.status}</span></div>`).join("")
     || `<div class="hint" style="padding:0 14px">Nothing proposed yet. Diffs codepilot suggests show up here for review.</div>`;
 }
 $("#proposalList").addEventListener("click", (e) => { const r = e.target.closest("[data-prop-open]"); if (r) openProposal(r.dataset.propOpen); });
 async function loadGit() {
-  if (!state.sid || !state.workspace) { $("#gitList").innerHTML = ""; $("#sbBranch").innerHTML = ""; $("#gitBranch").textContent = ""; return; }
-  const g = await api(`/api/sessions/${state.sid}/git`).catch(() => null);
-  if (!g || !g.git) { $("#gitList").innerHTML = `<div class="hint" style="padding:0 14px">Not a git repository.</div>`; $("#sbBranch").innerHTML = ""; addedGit(g?.folders); return; }
-  $("#gitBranch").textContent = "· " + g.branch;
-  $("#sbBranch").innerHTML = `${icon("branch")}${esc(g.branch)}`;
-  const lines = g.status.split("\n").filter(Boolean);
-  $("#gitList").innerHTML = (lines.length ? `<div class="row" id="openGitDiff">${icon("diff")}<span class="name">View working tree diff</span></div>` : "")
-    + lines.map((l) => { const code = l.slice(0, 2).trim(), path = l.slice(3); return `<div class="row" data-gitfile="${esc(path)}">${fileIcon(path)}<span class="name">${esc(path)}</span><span class="meta mono">${esc(code)}</span></div>`; }).join("")
-    || `<div class="hint" style="padding:0 14px">Clean working tree.</div>`;
-  $("#openGitDiff") && ($("#openGitDiff").onclick = openGitDiff);
-  addedGit(g.folders); // folders.js: each added folder's changes under its own heading
+  if (!state.sid || !state.workspace) { $("#gitList").innerHTML = ""; $("#sbBranch").innerHTML = ""; $("#gitBranch").textContent = ""; renderGitView(null); return; }
+  const sid = state.sid, folder = state.workspace;
+  const g = await api(`/api/sessions/${sid}/git`).catch(() => null);
+  if (state.sid !== sid || state.workspace !== folder) return; // you've moved on: that session's own loadGit draws it
+  $("#gitBranch").textContent = g?.git ? "· " + g.branch : "";
+  $("#sbBranch").innerHTML = g?.git ? `${icon("branch")}${esc(g.branch)}` : "";
+  renderGitView(g); // gitview.js: each repository's list, and the Explorer's marks
 }
-$("#gitList").addEventListener("click", (e) => { const r = e.target.closest("[data-gitfile]"); if (r && !r.dataset.gitfile.endsWith("/")) openFile(r.dataset.gitfile); });
 $("#refreshGitBtn").onclick = loadGit;
 document.addEventListener("click", async (e) => {
   const ap = e.target.closest("[data-apply],[data-reject],[data-revert]"); if (!ap) return;
@@ -1062,7 +1078,11 @@ document.addEventListener("click", async (e) => {
     for (const o of p.outdated || []) { state.proposals.set(o.id, o); refreshProposalViews(o.id); } // older versions of it
     toast({ apply: `Applied #${p.id} to ${p.path}`, reject: `Rejected #${p.id}`, revert: `Undid #${p.id}; ${p.path} restored` }[action]);
     if (action === "apply" && p.checks) { toast(`Checks found issues in ${p.path}; codepilot will see them next turn`, true); activity("error", "checks", p.path, p.checks); }
-  } catch (err) { toast(err.message, true); if (action === "apply") { const p = state.proposals.get(+id); if (p) p.status = "failed"; } }
+  } catch (err) {
+    const p = state.proposals.get(+id);
+    toast(err.message, true, window.replaceFailAction?.(p));
+    if (action === "apply" && p) p.status = p.source === "user" && err.status === 409 ? "outdated" : "failed";
+  }
   refreshProposalViews(+id); loadGit();
   const p = state.proposals.get(+id);
   const tab = state.tabs.find((t) => t.id === "file:" + p?.path); if (tab) { tab.content = null; if (state.active === tab.id) openFile(tab.path); }
@@ -1076,60 +1096,7 @@ function refreshProposalViews(id) {
   renderProposalList(); if (state.active === "diff:" + id) renderEditor();
 }
 
-// ---------------------------------------------------------------- memory view
-function renderMemory() {
-  const c = state.context, w = state.wsInfo;
-  const pct = ctxPct(c);
-  $("#memoryView").innerHTML = `
-    <details class="explain"><summary class="group-head" style="padding-left:2px">How memory works</summary><div class="hint" style="line-height:1.55">Each step resends this session's conversation (cached, so it's cheap). Before every model call codepilot checks the size: at ${c ? Math.round(c.prune_at * 100) : 60}% of the budget it clears old tool outputs, at ${c ? Math.round(c.compact_at * 100) : 80}% it summarises earlier turns, keeping recent turns, the plan and proposals exact. Workspace notes persist across every session on this folder.</div></details>
-    <div class="group-head" style="padding-left:2px">Working memory</div>
-    <div style="display:flex;align-items:center;gap:8px"><span class="meter" style="width:100%"><i class="${ctxClass(c)}" style="width:${pct}%"></i></span><span class="mono" style="font-size:var(--fs-sm)">${pct}%</span></div>
-    <div class="hint">${c ? `~${fmtTok(c.tokens)} of a ${fmtTok(c.budget)}-token budget (model window ${fmtTok(c.window)})` : "—"}</div>
-    <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px"><button class="btn" id="compactBtn" ${state.sid ? "" : "disabled"}>${icon("collapse")}Compact now</button><button class="btn" id="handoffBtn" ${state.sid ? "" : "disabled"} title="Start a fresh session on this folder, seeded with this one's summary">${icon("plus")}Continue in new session</button></div>
-    <div class="group-head" style="padding-left:2px">Conversation summary</div>
-    <div class="hint">${state.summary ? esc(state.summary).replace(/\n/g, "<br>") : "None yet — appears when the conversation gets long."}</div>
-    <div class="group-head" style="padding-left:2px">Workspace notes</div>
-    <textarea class="field mono" id="notesBox" rows="7" style="font-size:var(--fs-ui);resize:vertical" placeholder="${state.workspace ? "Facts codepilot should always know about this folder…" : "Open a folder to keep notes for it."}" ${state.workspace ? "" : "disabled"}></textarea>
-    <div style="display:flex;gap:6px;align-items:center;margin-top:6px"><button class="btn" id="saveNotes" ${state.workspace ? "" : "disabled"}>Save notes</button><span class="hint" id="notesPath" style="margin:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></span></div>
-    <div class="group-head" style="padding-left:2px">Always allowed in this session${allowPausedNote()}</div>
-    <div class="hint" id="allowList">${(state.allow || []).length ? state.allow.map((r, i) => `<span class="allow-chip"><code>${esc(r.tool === "github" ? "gh " + r.prefix : r.prefix)}</code><button class="icon-btn sm" data-unallow="${i}" title="Ask again for these">${icon("x")}</button></span>`).join(" ") : "Nothing. Tick “always allow” when approving a command to skip asking for it in this session."}</div>
-    <div class="group-head" style="padding-left:2px">Token usage</div><div id="usageTable" class="hint">—</div>
-    <div class="group-head" style="padding-left:2px">Analysers (run_checks)</div>
-    <div class="hint">${(w?.checks || []).length ? w.checks.map((c) => `<span class="mono">${esc(c.name)}</span> <span class="muted">${esc(c.kind)}</span>`).join(" · ") : "None detected. Install ruff / mypy / pyright, eslint / tsc, gitleaks, semgrep… and codepilot uses them automatically."}</div>
-    <div class="group-head" style="padding-left:2px">Modes</div>
-    ${(w?.modes || []).map((m) => `<div class="hint" style="margin:3px 0"><b style="color:var(--fg-2)">${esc(m.label)}</b>${m.builtin ? "" : ' <span class="proj">custom</span>'} — ${esc(m.description)}</div>`).join("")}
-    <div class="hint">Add your own in <span class="mono">~/.codepilot/modes/*.md</span> or <span class="mono">.codepilot/modes/</span>.</div>
-    <div class="group-head" style="padding-left:2px">Skills</div>
-    ${(w?.skills || []).map((s) => `<div class="hint" style="margin:3px 0"><b class="mono" style="color:var(--fg-2)">${esc(s.name)}</b> — ${esc(s.description)}</div>`).join("") || `<div class="hint">—</div>`}
-    <div class="group-head" style="padding-left:2px">Steering (always on)</div>
-    <div class="hint">${w?.instructions ? `<pre class="mono" style="white-space:pre-wrap;margin:0;font-size:var(--fs-sm)">${esc(w.instructions)}</pre>` : "None yet."} <a href="#" id="memSteering">Manage in the Steering view</a></div>`;
-  $("#memSteering") && ($("#memSteering").onclick = (e) => { e.preventDefault(); setView("steering"); });
-  renderUsage(state.usage);
-  $("#allowList").onclick = async (e) => {
-    const b = e.target.closest("[data-unallow]"); if (!b || !state.sid) return;
-    const keep = state.allow.filter((_, i) => i !== +b.dataset.unallow);
-    const d = await api(`/api/sessions/${state.sid}`, { method: "PATCH", body: { allow: keep } }).catch((err) => toast(err.message, true));
-    if (d) { state.allow = d.allow || []; renderMemory(); }
-  };
-  $("#compactBtn") && ($("#compactBtn").onclick = compactNow);
-  $("#handoffBtn") && ($("#handoffBtn").onclick = handoff);
-  if (state.workspace && state.sid) {
-    // Unsaved edits survive re-renders of this view and aren't overwritten by the saved notes arriving late.
-    const key = state.workspace;
-    if (state.notesDraft?.key === key) $("#notesBox").value = state.notesDraft.text;
-    $("#notesBox").oninput = () => { state.notesDraft = { key, text: $("#notesBox").value }; };
-    api(`/api/sessions/${state.sid}/notes`).then((n) => { if (state.notesDraft?.key !== key) $("#notesBox").value = n.notes; $("#notesPath").textContent = tilde(n.path); $("#notesPath").title = n.path; }).catch(() => {});
-    $("#saveNotes").onclick = async () => { await api(`/api/sessions/${state.sid}/notes`, { method: "PUT", body: { notes: $("#notesBox").value } }); state.notesDraft = null; toast("Notes saved"); };
-  }
-}
-function renderUsage(u) {
-  state.usage = u;
-  const rows = (u && u.by_model) || [];
-  const tot = rows.reduce((a, r) => a + (r.input || 0) + (r.output || 0), 0);
-  $("#sbTokens").textContent = `${fmtTok(tot)} tokens${costText(u)}`; $("#sbTokens").title = costTip(u);
-  const el = $("#usageTable"); if (!el) return;
-  el.innerHTML = (rows.length ? rows.map((r) => `<div class="mono" style="font-size:var(--fs-sm)">${esc(shortModel(r.model))}: ${r.calls} calls · in ${fmtTok(r.input)} · out ${fmtTok(r.output)}${r.cache_read ? ` · cache ${fmtTok(r.cache_read)}` : ""}${costCell(r, u)}</div>`).join("") : "—") + costFooter(u);
-}
+// ---------------------------------------------------------------- memory view (memoryview.js draws it)
 const ctxPct = (c) => (c && c.budget ? Math.min(100, Math.round((c.tokens / c.budget) * 100)) : 0);
 const ctxClass = (c) => { const p = ctxPct(c) / 100; return !c ? "" : p >= c.compact_at ? "high" : p >= c.prune_at ? "mid" : ""; };
 function setContext(c) {
@@ -1158,7 +1125,7 @@ async function refreshUsage() { if (state.sid) renderUsage(await api(`/api/sessi
 
 // ---------------------------------------------------------------- chat rendering
 let curText = null, curThink = null, curBuf = "";
-function endText() { curText = null; curThink = null; curBuf = ""; }
+function endText() { if (curText) replyDone(curText, curBuf); curText = null; curThink = null; curBuf = ""; } // replies.js: Copy, once complete
 let stickToBottom = true, snappedTop = 0; // where following last put the view
 function scrollEnd(force) {
   const t = $("#transcript");
@@ -1220,10 +1187,10 @@ function md(src) {
   const parts = String(src).split(/```/);
   parts.forEach((part, i) => {
     if (i % 2) {
-      const nl = part.indexOf("\n"); const lang = nl >= 0 ? part.slice(0, nl).trim() : ""; const code = nl >= 0 ? part.slice(nl + 1) : part;
+      const nl = part.indexOf("\n"); const lang = nl >= 0 ? part.slice(0, nl).trim().split(/\s+/)[0] : ""; /* the first word, as written */ const code = nl >= 0 ? part.slice(nl + 1) : part;
       let html = esc(code);
       if (window.hljs && lang && hljs.getLanguage(lang)) { try { html = hljs.highlight(code, { language: lang, ignoreIllegals: true }).value; } catch { /* keep plain */ } }
-      out.push(`<pre><button class="icon-btn sm copy" title="Copy">${icon("copy")}</button><code>${html}</code></pre>`); return;
+      out.push(`<pre data-lang="${esc(lang)}"><button class="icon-btn sm copy" title="Copy code" aria-label="Copy code">${icon("copy")}</button><code>${html}</code></pre>`); return;
     }
     let list = null;
     for (const line of esc(part).split("\n")) {
@@ -1252,7 +1219,7 @@ function markTurn(el, mid, text) {
   el.dataset.mid = mid;
   if (text != null) state.msgText.set(String(mid), text);
   else if (!state.msgText.has(String(mid))) state.msgText.set(String(mid), $(".body", el)?.innerText ?? "");
-  if (!$(".msg-actions", el)) el.insertAdjacentHTML("beforeend", `<div class="msg-actions"><button data-act="edit" title="Edit and resend (rewinds the conversation to here)">${icon("edit")}</button><button data-act="retry" title="Send again from here">${icon("refresh")}</button><button data-act="undo" title="Undo file changes from here (keeps the conversation)" hidden>${icon("history")}</button></div>`);
+  if (!$(".msg-actions", el)) el.insertAdjacentHTML("beforeend", `<div class="msg-actions"><button data-act="edit" title="Edit and resend (rewinds the conversation to here)" aria-label="Edit and resend (rewinds the conversation to here)">${icon("edit")}</button><button data-act="retry" title="Send again from here" aria-label="Send again from here">${icon("refresh")}</button><button data-act="undo" title="Undo file changes from here (keeps the conversation)" aria-label="Undo file changes from here (keeps the conversation)" hidden>${icon("history")}</button></div>`);
 }
 const lastTurnBubble = () => [...$$("#transcript .msg.user[data-mid]")].at(-1) || null;
 function rewindTo(el, text, undo = null) { // undo: {ids, keep} of file changes to undo with it (checkpoints.js)
@@ -1328,7 +1295,7 @@ function render(ev, replay) {
     case "advisor": endText(); add(`<details class="card advisor" open><summary>${icon("sparkle")}Second opinion from ${esc(shortModel(ev.model))}</summary><div class="md">${md(ev.text)}</div></details>`); break;
     case "attached_images": add(`<div class="img-row">${ev.images.map((im) => `<a href="${esc(im.url)}" target="_blank" rel="noopener" title="${esc(im.source && im.source !== "pasted" ? im.source : "Open full size")}"><img src="${esc(im.url)}" alt="attached image" loading="lazy"></a>`).join("")}</div>`); break;
     case "attached": add(`<div class="attached">${ev.paths.map((p) => `<span data-path="${esc(p.split(":")[0])}" data-line="${esc(p.split(":")[1]?.split("-")[0] || "")}">${icon("file")} ${esc(p)}</span>`).join("")}</div>`); break;
-    case "assistant": endText(); add(`<div class="msg assistant">${md(ev.text)}</div>`); break;
+    case "assistant": endText(); replyDone(add(`<div class="msg assistant">${md(ev.text)}</div>`), ev.text); break;
     case "skill": add(`<div class="skill-chip">${icon("sparkle")}skill: ${esc(ev.name)}</div>`); break;
     case "steering": endText(); add(`<div class="skill-chip steer-chip" title="Steering docs codepilot loaded for this">${icon("compass")}steering: ${esc(ev.names.join(", "))}${ev.file ? ` · for ${esc(ev.file)}` : ""}</div>`); break;
     case "text":
@@ -1343,8 +1310,10 @@ function render(ev, replay) {
       const el = state.toolEls.get(ev.id) || toolEl({ id: ev.id, name: ev.name, input: null });
       const exit = ev.output.match(/^exit code (-?\d+)/m);
       const failedRun = !ev.is_error && exit && exit[1] !== "0";
-      const st = $(".st", el); st.className = "st " + (ev.is_error ? "err" : failedRun ? "warn" : "ok");
-      st.innerHTML = `${icon(ev.is_error || failedRun ? "alert" : "check")}${failedRun ? "exit " + exit[1] + " · " : ""}${ev.seconds ? ev.seconds + "s" : ""}`;
+      if (!deniedResult(el, ev)) { // steps.js: a call you denied didn't run; that isn't an error
+        const st = $(".st", el); st.className = "st " + (ev.is_error ? "err" : failedRun ? "warn" : "ok");
+        st.innerHTML = `${icon(ev.is_error || failedRun ? "alert" : "check")}${failedRun ? "exit " + exit[1] + " · " : ""}${ev.seconds ? ev.seconds + "s" : ""}`;
+      }
       el.insertAdjacentHTML("beforeend", `<pre>${esc(ev.output)}</pre>`);
       changeStepDone(el, ev); // steps.js: a change made shows as its change row, not twice
       readStepDone(el, ev); // steps.js: an error splits a group of reads; the group's status follows its steps
@@ -1362,7 +1331,7 @@ function render(ev, replay) {
       endText();
       const known = state.proposals.get(ev.proposal.id);
       state.proposals.set(ev.proposal.id, { ...known, ...ev.proposal, diff: ev.proposal.diff || known?.diff || "" });
-      if ($(`${CHAT_AND_PROGRESS} [data-prop="${ev.proposal.id}"]`)) refreshProposalViews(ev.proposal.id); // e.g. superseded
+      if ($(`${CHAT_AND_PROGRESS} [data-prop="${ev.proposal.id}"]`) || !byCodepilot(ev.proposal)) refreshProposalViews(ev.proposal.id); // e.g. superseded; yours are never a chat row
       else { renderProposalCard(state.proposals.get(ev.proposal.id)); foldChangeStep(ev.proposal.id); renderProposalList(); renderReviewBar(); }
       break;
     }
@@ -1373,6 +1342,8 @@ function render(ev, replay) {
       $$("#transcript .wait-row.waiting").forEach((w) => w.remove());
       add(`<div class="wait-row waiting" title="${esc(ev.tools.map((t) => t.command).join("\n\n"))}">${icon("alert")}<span>Waiting for your approval: ${cmdCodes(ev.tools)}</span></div>`);
       state.approval = { tools: ev.tools }; renderReviewBar();
+      for (const t of ev.tools) stepWaiting(state.toolEls.get(t.id), t); // steps.js: "Wants to run …"
+      if (!replay) window.a11y?.turnState("approval", ev.tools); // a11y.js: said in the same words
       break;
     }
     case "workspace": setWorkspace(ev.repo, true); loadSessions(); toast(`Opened ${ev.repo}`); break;
@@ -1384,15 +1355,17 @@ function render(ev, replay) {
     case "verifying": onVerifying(ev); break;
     case "verification": endText(); onVerification(ev, replay); break;
     case "spec_run": endText(); onSpecRun(ev); break; // specrun.js
-    case "notice": endText(); add(`<div class="banner notice">${esc(ev.message)}</div>`); break;
+    case "notice":
+      if (ev.message === "Stopped.") { curBuf = (curBuf + "\n\n_(stopped)_").trim(); (curText ||= add(`<div class="msg assistant"></div>`)).innerHTML = md(curBuf); endText(); break; }
+      endText(); add(`<div class="banner notice">${esc(ev.message)}</div>`); break;
     case "error": {
       endText(); onStreamSettled();
       const b = add(`<div class="banner error">${esc(ev.message)}</div>`);
-      if (!replay) { activity("error", "error", ev.message); const last = lastTurnBubble(); if (last) b.insertAdjacentHTML("beforeend", ` <button class="btn sm" data-retry-last>Retry</button>`); }
+      if (!replay) { activity("error", "error", ev.message); window.a11y?.turnState("error", ev.message); const last = lastTurnBubble(); if (last) b.insertAdjacentHTML("beforeend", ` <button class="btn sm" data-retry-last>Retry</button>`); }
       break;
     }
     case "spec_reminder": activity("model", "spec", `reminder: task ${ev.task}`); break;
-    case "done": endText(); onStreamSettled(); break;
+    case "done": endText(); onStreamSettled(); if (!replay) window.a11y?.turnState("done"); break;
   }
   if (!replay) scrollEnd();
 }
@@ -1411,6 +1384,9 @@ function diffStat(diff) {
   for (const l of (diff || "").split("\n")) { if (l.startsWith("+") && !l.startsWith("+++")) a++; else if (l.startsWith("-") && !l.startsWith("---")) d++; }
   return { a, d, html: `<span class="dstat"><span class="a">+${a}</span> <span class="d">−${d}</span></span>` };
 }
+// Who made a change: codepilot, or you (a replacement from the Search view). Only codepilot's are its work: a chat
+// row, the review it waits on before carrying on, a spec task's changes. Yours wait for you alone.
+const byCodepilot = (p) => p?.source !== "user";
 function renderProposalCard(p) {
   // Compact in the chat: one line with its status; the diff is a click away, and review happens in the bar/tab.
   return add(`<details class="card prop" data-prop="${p.id}"><summary class="hd">${icon("edit")}<span class="path" data-prop-open="${p.id}" title="Open in Review">${esc(p.path)}</span>${depMark(p)}${diffStat(p.diff).html}<span class="muted">#${p.id}</span><span class="status ${p.status}" title="${esc(STATUS_TIPS[p.status] || "")}">${p.status}</span><span class="spacer"></span>
@@ -1440,7 +1416,7 @@ function chatClick(e) {
   const po = e.target.closest("[data-prop-open]"); if (po) { e.preventDefault(); openProposal(po.dataset.propOpen); return; }
   const so = e.target.closest("[data-spec-open]"); if (so) { openSpec(so.dataset.specOpen); return; }
   const cp = e.target.closest(".copy");
-  if (cp) { navigator.clipboard?.writeText(cp.parentElement.querySelector("code").innerText); toast("Copied"); }
+  if (cp) copyText(cp.parentElement.querySelector("code").innerText, "code");
 }
 $("#transcript").addEventListener("click", chatClick);
 $("#progressList").addEventListener("click", chatClick);
@@ -1464,10 +1440,12 @@ function notifyDone(sid) {
 function askNotifyPermission() { if ("Notification" in window && Notification.permission === "default") Notification.requestPermission().catch(() => {}); }
 function updateBusy() {
   const busy = state.streams.has(state.sid);
-  input.placeholder = busy ? `Working… Enter queues a message to run after · ${isMac ? "⌘" : "Ctrl+"}Enter steers it now` : state.placeholder || input.placeholder;
+  input.placeholder = busy ? `Working… Enter queues · ${keyLabel("mod+enter")} steers` : state.placeholder || input.placeholder;
   $("#sendBtn").hidden = busy; $("#stopBtn").hidden = !busy; $("#steerBtn").hidden = $("#queueBtn").hidden = !busy;
   $("#sbBusy").innerHTML = busy ? '<span class="spinner"></span>working…' : "";
   window.renderPinnedPlan?.(); // plan.js: the plan spins only while a turn runs
+  window.a11y?.turnState(busy ? "busy" : "idle"); // a11y.js: "codepilot is working", once a turn
+  window.gitBusyChanged?.(); // gitview.js: Commit waits for the turn
 }
 // body === null follows a turn that's already running (the page was opened or reloaded while it ran).
 async function streamTo(sid, url, body) {
@@ -1501,7 +1479,7 @@ async function streamTo(sid, url, body) {
     if (follow) { if (sid === state.sid) await openSession(sid).catch(() => null); return; } // redraw it whole
     notifyDone(sid);
     if (sid === state.sid) {
-      const pending = [...state.proposals.values()].filter((p) => p.status === "pending");
+      const pending = [...state.proposals.values()].filter((p) => p.status === "pending" && byCodepilot(p));
       if (pending.length) { state.awaitingReview = sid; state.reviewBatch = new Set(pending.map((p) => p.id)); }
     }
     if (sid === state.sid && (specRunGoing() || state.tabs.some((t) => t.kind === "spec") || $(".view.on")?.dataset.view === "specs")) afterSpecTurn();
@@ -1631,13 +1609,14 @@ function pasteFailed(why) {
   notePageError(`Ctrl+V paste: ${why}`);
   const edge = /Edg\//.test(navigator.userAgent), settings = `${edge ? "edge" : "chrome"}://settings/content/clipboard`;
   const chromium = /Chrome\//.test(navigator.userAgent);
-  toast(`Ctrl+V couldn't read the clipboard: ${why}. ⌘V always works.${chromium ? ` To allow Ctrl+V, open ${settings} and add ${location.origin} under "Allowed".` : ""}`, true,
+  toast(`${keyLabel("ctrl+v")} couldn't read the clipboard: ${why}. ${keyLabel("mod+v")} always works.${chromium ? ` To allow ${keyLabel("ctrl+v")}, open ${settings} and add ${location.origin} under "Allowed".` : ""}`, true,
     chromium ? { label: "Copy settings link", run: () => copyText(settings) } : null);
 }
-function insertAtCaret(text, el = input) { el.setRangeText(text, el.selectionStart, el.selectionEnd, "end"); el.dispatchEvent(new Event("input", { bubbles: true })); if (el === input) autosize(); }
+function insertAtCaret(text, el = input) { if (codeEditor()?.owns(el)) return codeEditor().insert(text); el.setRangeText(text, el.selectionStart, el.selectionEnd, "end"); el.dispatchEvent(new Event("input", { bubbles: true })); if (el === input) autosize(); }
 $("#sendBtn").onclick = () => send();
 $("#steerBtn").onclick = () => { if (input.value.trim()) send("now"); else input.focus(); };
-$("#steerBtn").title = `Steer: codepilot reads this at its next step, while it keeps working (${isMac ? "⌘" : "Ctrl+"}Enter)`;
+$("#steerBtn").title = `Steer: codepilot reads this at its next step, while it keeps working (${keyLabel("mod+enter")})`;
+$("#stopBtn").title = `Stop (${keyLabel("mod+.")})`;
 $("#queueBtn").onclick = () => { if (input.value.trim()) send("after"); else input.focus(); };
 $("#stopBtn").onclick = async () => {
   if (!state.sid) return;
@@ -1762,15 +1741,16 @@ function resetHistory() { hist.idx = null; }
 const input = $("#input");
 function autosize() { input.style.height = "auto"; input.style.height = input.scrollHeight + "px"; } // capped by CSS max-height
 function setInput(text) { input.value = text; autosize(); input.focus(); ide.classList.remove("no-chat"); }
-// @path, quoted when the path has spaces or other characters a bare reference can't hold.
-const refText = (path) => "@" + (/^[\w.\-/~]+$/.test(path) ? path : `"${path}"`);
-function insertRef(path) {
+// @path, quoted when the path has spaces or other characters a bare reference can't hold. Lines (":5-10") go after
+// the quotes, where mentions.py reads them: inside, they'd be part of a file name that doesn't exist.
+const refText = (path, lines = "") => "@" + (/^[\w.\-/~]+$/.test(path) ? path : `"${path}"`) + lines;
+function insertRef(path, lines = "") {
   ide.classList.remove("no-chat");
   const pos = input.selectionStart ?? input.value.length;
   const before = input.value.slice(0, pos), after = input.value.slice(pos);
   const pad = before && !/\s$/.test(before) ? " " : "";
-  input.value = before + pad + refText(path) + " " + after;
-  const caret = (before + pad + refText(path) + " ").length;
+  input.value = before + pad + refText(path, lines) + " " + after;
+  const caret = (before + pad + refText(path, lines) + " ").length;
   input.focus(); input.setSelectionRange(caret, caret); autosize();
 }
 let mention = { open: false, items: [], idx: 0, start: 0 };
@@ -2001,10 +1981,11 @@ $("#runCmdBtn").onclick = () => runCmd("command");
 $("#cmdInput").addEventListener("keydown", (e) => { if (e.key === "Enter") runCmd("command"); });
 
 // ---------------------------------------------------------------- open-folder browser
-const fd = { path: "", sel: null, resolve: null, seq: 0 };
-function browseFolder(start) {
+const fd = { path: "", sel: null, resolve: null, seq: 0, action: "Open" };
+function browseFolder(start, { title = "Open folder", action = "Open" } = {}) {
   return new Promise((resolve) => {
-    fd.resolve = resolve; fd.sel = null; fd.typed = false;
+    fd.resolve = resolve; fd.sel = null; fd.typed = false; fd.action = action;
+    $("#folderDialog .fd-head b").textContent = title;
     $("#folderDialog").hidden = false;
     fdLoad(start || "");
   });
@@ -2026,7 +2007,7 @@ async function fdLoad(path, fromInput = false) {
     fdHint();
   } catch (err) { if (seq === fd.seq) $("#fdHint").textContent = err.message; }
 }
-function fdHint() { $("#fdHint").textContent = "Open: " + (fd.sel || fd.path); $("#fdOpen").textContent = fd.sel ? "Open selected" : "Open this folder"; }
+function fdHint() { $("#fdHint").textContent = `${fd.action}: ${fd.sel || fd.path}`; $("#fdOpen").textContent = fd.sel ? `${fd.action} selected` : `${fd.action} this folder`; }
 function fdClose(value) { $("#folderDialog").hidden = true; const r = fd.resolve; fd.resolve = null; r && r(value); }
 $("#fdList").addEventListener("click", (e) => {
   const row = e.target.closest("[data-fdpath]"); if (!row) return;
@@ -2043,7 +2024,7 @@ $("#fdCancel").onclick = () => fdClose(null);
 $("#fdClose").onclick = () => fdClose(null);
 $("#folderDialog").addEventListener("mousedown", (e) => { if (e.target.id === "folderDialog") fdClose(null); });
 $("#folderDialog").addEventListener("keydown", (e) => {
-  if (e.target.id === "fdInput") return;
+  if (e.target.id === "fdInput" || e.target.closest("[data-fdgo]")) return; // (a place takes Enter itself: a11y.js)
   if (e.key === "Escape") fdClose(null);
   if (e.key === "Enter") { fd.typed = false; fd.sel ? fdLoad(fd.sel) : fdClose(fd.path); }
   if (e.key === "Backspace" && fd.parent) { fd.typed = false; fdLoad(fd.parent); }
@@ -2112,25 +2093,22 @@ async function deletePath(rel, isDir) {
 }
 function activeFileTab() { const t = state.tabs.find((x) => x.id === state.active); return t?.kind === "file" ? t : null; }
 function fileMenuItems() {
-  const mod = isMac ? "⌘" : "Ctrl+", t = activeFileTab();
+  const t = activeFileTab();
   return [
     { label: "New File…", icon: "filePlus", run: () => newItem("file") },
     { label: "New Folder…", icon: "folderPlus", run: () => newItem("folder") },
     "-",
     { label: "Open Folder…", icon: "folderOpen", run: openFolder },
-    { label: "Go to File…", icon: "search", kbd: mod + "P", run: openPalette },
+    { label: "Go to File…", icon: "search", kbd: keyLabel("mod+p"), run: openPalette },
     ...(t ? ["-",
-      t.editing ? { label: "Save", icon: "check", kbd: mod + "S", run: () => saveFile(t) } : { label: "Edit File", icon: "edit", run: () => editFile(t.id) },
+      t.editing ? { label: "Save", icon: "check", kbd: keyLabel("mod+s"), run: () => saveFile(t) } : { label: "Edit File", icon: "edit", run: () => editFile(t.id) },
       { label: "Rename File…", icon: "edit", run: () => renamePath(t.path) },
-      { label: "Close Tab", icon: "x", kbd: "Alt+W", run: () => closeTab(t.id) }] : []),
+      { label: "Close Tab", icon: "x", kbd: keyLabel("alt+w"), run: () => closeTab(t.id) }] : []),
   ];
 }
 $("#fileMenuBtn").onclick = (e) => menuBelow(e.currentTarget, fileMenuItems());
 $("#newFileBtn").onclick = () => newItem("file");
 $("#newFolderBtn").onclick = () => newItem("folder");
-// Keyboard, VS Code style, only while the explorer has focus: F2 renames, Delete (or ⌘⌫) deletes.
-let treeFocused = false;
-document.addEventListener("mousedown", (e) => { treeFocused = !!e.target.closest("#tree"); }, true);
 
 // ---------------------------------------------------------------- specs (spec-driven development)
 const SPEC_PHASES = ["requirements", "design", "tasks", "implement"];
@@ -2193,7 +2171,7 @@ async function renderSpecTab(tab) {
   const cur = SPEC_PHASES.indexOf(spec.phase);
   const quick = isQuick(spec);
   const view = quick ? quickView(spec, tab.view) : tab.view && SPEC_PHASES.indexOf(tab.view) <= cur ? tab.view : spec.phase;
-  const steps = quick ? quickSteps(spec, view) : SPEC_PHASES.map((ph, i) => `<button class="sp-step ${i < cur ? "done" : i === cur ? "current" : "todo"} ${ph === view ? "on" : ""}" data-sp-view="${ph}" ${i > cur ? "disabled" : ""}>${i < cur ? icon("check") : `<span class="n">${i + 1}</span>`}${esc(phaseLabel(spec, ph))}</button>`).join(`<span class="sp-sep">›</span>`);
+  const steps = quick ? quickSteps(spec, view) : SPEC_PHASES.map((ph, i) => `<button class="sp-step ${i < cur ? "done" : i === cur ? "current" : "todo"} ${ph === view ? "on" : ""}" data-sp-view="${ph}" title="${esc(phaseLabel(spec, ph))}" ${i > cur ? "disabled" : ""}>${i < cur ? icon("check") : `<span class="n">${i + 1}</span>`}${lbl(esc(phaseLabel(spec, ph)))}</button>`).join(`<span class="sp-sep">›</span>`);
   const head = `<div class="ed-bar sp-head"><span class="crumbs"><b>${esc(spec.name)}</b> <span class="muted">${spec.kind === "bugfix" ? "bugfix spec" : "spec"}</span></span><div class="sp-steps">${steps}</div><span class="spacer"></span>${spec.name === state.specs.active ? `<span class="incl">active</span>` : ""}</div>`;
   let body = "";
   if (view === "implement") {
@@ -2254,6 +2232,7 @@ async function loadSteering(quiet) {
   if (!state.sid) { state.steering = null; if (!quiet) renderSteering(); return; }
   state.steering = await api(`/api/sessions/${state.sid}/steering`).catch((err) => ({ docs: [], error: err.message }));
   if (!quiet || $(".view.on")?.dataset.view === "steering") renderSteering();
+  if ($(".view.on")?.dataset.view === "memory") renderMemory(); // memoryview.js: the always-on count
 }
 function renderSteering() {
   const el = $("#steeringView"), d = state.steering;
@@ -2376,10 +2355,10 @@ function showMenu(x, y, items) {
   const r = m.getBoundingClientRect();
   m.style.left = Math.min(x, innerWidth - r.width - 8) + "px"; m.style.top = Math.min(y, innerHeight - r.height - 8) + "px";
   m.onclick = (e) => { const el = e.target.closest("[data-mi]"); if (!el) return; m.hidden = true; items[+el.dataset.mi].run(); };
+  window.a11y?.menu(m); // a11y.js: focus in, keys, focus back
 }
 document.addEventListener("mousedown", (e) => { if (!e.target.closest("#ctxMenu")) $("#ctxMenu").hidden = true; });
 function pathMenu(rel, isDir) {
-  const mod = isMac ? "⌘" : "Ctrl+";
   return [
     isDir ? { label: "Expand / collapse", icon: "folderOpen", run: () => { state.expanded.has(rel) ? state.expanded.delete(rel) : state.expanded.add(rel); renderTree(); } }
           : { label: "Open", icon: "file", run: () => openFile(rel) },
@@ -2388,7 +2367,7 @@ function pathMenu(rel, isDir) {
               : [{ label: "Edit", icon: "edit", run: async () => { await openFile(rel); editFile("file:" + rel); } }]),
     { label: "Add to chat", icon: "at", run: () => insertRef(rel) },
     "-",
-    { label: "Copy relative path", icon: "copy", kbd: mod + "C", run: () => copyText(rel) },
+    { label: "Copy relative path", icon: "copy", kbd: keyLabel("mod+c"), run: () => copyText(rel) },
     { label: "Copy absolute path", icon: "copy", run: () => copyText(absPath(rel)) },
     { label: "Copy @reference", icon: "link", run: () => copyText("@" + rel) },
     "-",
@@ -2396,7 +2375,7 @@ function pathMenu(rel, isDir) {
     ...(isDir ? [{ label: "Open as workspace folder", icon: "folderOpen", run: () => useFolder(absPath(rel)) }] : []),
     "-",
     { label: "Rename…", icon: "edit", kbd: "F2", run: () => renamePath(rel) },
-    { label: "Delete", icon: "trash", kbd: isMac ? "⌘⌫" : "Del", run: () => deletePath(rel, isDir) },
+    { label: "Delete", icon: "trash", kbd: keyLabel(isMac ? "mod+backspace" : "delete"), run: () => deletePath(rel, isDir) },
   ];
 }
 document.addEventListener("contextmenu", (e) => {
@@ -2479,6 +2458,9 @@ function termView(id) {
     const fit = new FitAddon.FitAddon();
     xterm.loadAddon(fit);
     xterm.open(el);
+    // ⇧⌘P (commands, palette.js) is the app's here too: elsewhere than a Mac the terminal would send it as Ctrl+P.
+    xterm.attachCustomKeyEventHandler((e) =>
+      !(e.shiftKey && (isMac ? e.metaKey : e.ctrlKey) && e.key.toLowerCase() === "p"));
     v = { id, el, xterm, fit, ws: null };
     xterm.onData((data) => {
       if (termInfo(id) && !termInfo(id).alive) return killTerminal(id); // "press any key to close"
@@ -2603,32 +2585,7 @@ function onWorkspaceChangedForTerminal() {
     v.xterm.write(`\r\n\x1b[2m[codepilot] workspace is now ${tilde(state.workspace)}; use + for a terminal there]\x1b[0m\r\n`);
 }
 
-// ---------------------------------------------------------------- palette & dialog & toast
-let pal = { items: [], idx: 0 };
-function openPalette() {
-  if (!state.sid || !state.workspace) return toast("Open a folder first.", true);
-  $("#palette").hidden = false; $("#paletteInput").value = ""; $("#paletteInput").focus(); palSearch("");
-}
-const palSearch = debounce(async (q) => {
-  const d = await api(`/api/sessions/${state.sid}/find?q=${encodeURIComponent(q)}`).catch(() => ({ files: [] }));
-  pal.items = d.files; pal.idx = 0; renderPalette();
-}, 80);
-function renderPalette() {
-  $("#paletteList").innerHTML = pal.items.map((f, i) => `<div class="opt ${i === pal.idx ? "on" : ""}" data-i="${i}">${fileIcon(f)}<span class="n">${esc(base(f))}</span><span class="dir">${esc(dirOf(shownPath(f)))}</span></div>`).join("") || `<div class="hint" style="padding:8px 10px">No matching files.</div>`;
-  $("#paletteList .opt.on")?.scrollIntoView({ block: "nearest" });
-}
-function closePalette() { $("#palette").hidden = true; }
-$("#paletteInput").addEventListener("input", (e) => palSearch(e.target.value));
-$("#paletteInput").addEventListener("keydown", (e) => {
-  if (e.key === "ArrowDown") { e.preventDefault(); pal.idx = Math.min(pal.idx + 1, pal.items.length - 1); renderPalette(); }
-  else if (e.key === "ArrowUp") { e.preventDefault(); pal.idx = Math.max(pal.idx - 1, 0); renderPalette(); }
-  else if (e.key === "Enter") { const f = pal.items[pal.idx]; if (f) { closePalette(); openFile(f); } }
-  else if (e.key === "Escape") closePalette();
-});
-$("#paletteList").addEventListener("click", (e) => { const o = e.target.closest("[data-i]"); if (o) { closePalette(); openFile(pal.items[+o.dataset.i]); } });
-$("#palette").addEventListener("mousedown", (e) => { if (e.target.id === "palette") closePalette(); });
-$("#paletteBtn").onclick = openPalette;
-
+// ---------------------------------------------------------------- dialog & toast
 function promptDialog(title, value, hint, opts = {}) {
   return new Promise((resolve) => {
     $("#dialogTitle").textContent = title; $("#dialogInput").value = value || ""; $("#dialogHint").textContent = hint || "";
@@ -2644,7 +2601,8 @@ function confirmDialog(title, hint, okLabel = "OK") {
   return new Promise((resolve) => {
     $("#dialogTitle").textContent = title; $("#dialogHint").textContent = hint || "";
     $("#dialogInput").hidden = true; $("#dialogOk").textContent = okLabel; $("#dialogOk").classList.toggle("danger", /delete|discard|overwrite/i.test(okLabel));
-    $("#dialog").hidden = false; $("#dialogOk").focus();
+    // Something that can't be undone starts on Cancel: Enter then cancels, and confirming takes a Tab or a click.
+    $("#dialog").hidden = false; $($("#dialogOk").classList.contains("danger") ? "#dialogCancel" : "#dialogOk").focus();
     const done = (v) => {
       $("#dialog").hidden = true; $("#dialogInput").hidden = false; $("#dialogOk").textContent = "OK"; $("#dialogOk").classList.remove("danger");
       $("#dialogOk").onclick = $("#dialogCancel").onclick = $("#dialog").onkeydown = null; resolve(v);
@@ -2669,29 +2627,29 @@ function toast(msg, isErr, action) {
   const fits = c.width >= 160; // the editor is narrow at ~1000px windows; centring on the window would cover the message box
   box.style.setProperty("--toast-x", fits ? `${Math.round(c.left + c.width / 2)}px` : "50%"); box.style.maxWidth = fits ? `${Math.round(c.width - 24)}px` : "";
   box.appendChild(el); setTimeout(() => el.remove(), action ? 8000 : 2600);
+  window.a11y?.announce(msg, isErr); // a11y.js: errors at once, the rest politely
 }
 
 // ---------------------------------------------------------------- keyboard
-// A text box Ctrl+V pastes into on a Mac (not the terminal, where Ctrl+V means something to the shell).
-const isTextBox = (el) => !el.readOnly && !el.disabled && !el.closest(".xterm")
+// A text box Ctrl+V pastes into on a Mac (not the terminal, where Ctrl+V means something to the shell), or the editor.
+const isTextBox = (el) => codeEditor()?.owns(el) ? codeEditor().editable() : !el.readOnly && !el.disabled && !el.closest(".xterm")
   && (el.tagName === "TEXTAREA" || (el.tagName === "INPUT" && /^(text|search|url|email|)$/.test(el.type)));
 document.addEventListener("keydown", (e) => {
   const mod = isMac ? e.metaKey : e.ctrlKey;
   if (isMac && e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "v" && isTextBox(e.target)) {
     e.preventDefault(); pasteFromClipboard(e.target); return;
   }
-  if (mod && e.key.toLowerCase() === "p") { e.preventDefault(); openPalette(); }
-  else if (mod && e.key.toLowerCase() === "b") { e.preventDefault(); toggle("no-sidebar"); }
+  if (mod && e.shiftKey && e.key.toLowerCase() === "p") { e.preventDefault(); openPalette(">"); } // (commands)
+  else if (mod && e.key.toLowerCase() === "p") { e.preventDefault(); openPalette(); }
+  else if (mod && e.key.toLowerCase() === "b") { e.preventDefault(); toggleSidebar(); }
   else if (mod && e.key.toLowerCase() === "j") { e.preventDefault(); toggle("no-panel"); }
-  else if (mod && e.key.toLowerCase() === "l") { e.preventDefault(); ide.classList.remove("no-chat"); input.focus(); }
+  else if (mod && e.key.toLowerCase() === "l") { e.preventDefault(); focusChat(); } // linesel.js: with the selected lines
   else if (e.altKey && e.code === "KeyW") { e.preventDefault(); if (state.active) closeTab(state.active); }
   else if (mod && e.key === "Enter" && state.approval) { e.preventDefault(); decideApproval(true); }
+  else if (mod && e.key === "." && state.streams.has(state.sid)) { e.preventDefault(); $("#stopBtn").click(); }
   else if (reviewKeys(e)) e.preventDefault();
   else if (mod && e.key.toLowerCase() === "s") { e.preventDefault(); const t = activeFileTab(); if (t?.editing) saveFile(t); }
-  else if (treeFocused && state.picked && !e.target.closest("input,textarea") && e.key === "F2") { e.preventDefault(); renamePath(state.picked); }
-  else if (treeFocused && state.picked && !e.target.closest("input,textarea") && (e.key === "Delete" || (mod && e.key === "Backspace"))) { e.preventDefault(); deletePath(state.picked, state.pickedDir); }
   else if (e.ctrlKey && e.key === "`") { e.preventDefault(); const on = !$(".panel-body[data-ptab=terminal]").hidden && !ide.classList.contains("no-panel"); if (on) toggle("no-panel"); else showPanelTab("terminal"); }
-  else if (mod && e.key.toLowerCase() === "c" && state.picked && !String(getSelection()) && !e.target.closest("input,textarea")) { e.preventDefault(); copyText(state.picked); }
   else if (e.key === "Escape") { closePalette(); hideMentions(); $("#ctxMenu").hidden = true; }
 });
 

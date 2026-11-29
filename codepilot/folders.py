@@ -101,13 +101,21 @@ def rebased(path: str, old_main: Path, new_main: Path) -> str:
     return str(full.relative_to(new_main)) if inside(full, [new_main]) and full != new_main else str(full)
 
 
-def git_status(out: str) -> list[dict]:
-    """`git status --porcelain=v1 -z` as {path, code} entries: real names (no quoting), and a rename's or copy's new
-    name, in either status column (its old name, the next NUL-separated field, is skipped)."""
-    entries, files, i = out.split("\0"), [], 0
-    while i < len(entries):
-        entry = entries[i]
-        if len(entry) > 3:
-            files.append({"path": entry[3:], "code": entry[:2].strip()})
-        i += 2 if any(c in "RC" for c in entry[:2]) else 1
-    return files
+def repo_for(main: Path, added: Sequence[Path], folder) -> Path:
+    """The folder a git action from the Changes view is for: the main folder when none is named, else one of the
+    session's added folders, by its full path (each has its own message box and commits to its own repository).
+    ValueError for anything else: never a folder inside one, or a path the page made up."""
+    if folder in (None, ""):
+        return main
+    if not isinstance(folder, str) or not Path(folder).is_absolute():
+        raise ValueError("That folder isn't one of this session's.")
+    path = Path(folder).expanduser().resolve()
+    if path != main and path not in added:
+        raise ValueError("That folder isn't one of this session's.")
+    return path
+
+
+def uses(sess, root: Path) -> bool:
+    """Is root this session's main folder or one of its added ones? (A turn there may be writing to it.)"""
+    main = [Path(sess.repo).expanduser().resolve()] if getattr(sess, "repo", None) else []
+    return root in [*main, *added(sess)]

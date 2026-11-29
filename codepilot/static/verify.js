@@ -2,7 +2,8 @@
 // Verification receipts: pending changes are tested on a copy of the workspace before review. The receipt shows in
 // the review bar and the Review tab, where you decide, and as a card in the chat. Uses app.js's helpers.
 
-const pendingIds = () => [...state.proposals.values()].filter((p) => p.status === "pending").map((p) => p.id).sort((a, b) => a - b);
+// (codepilot's: your replacements aren't verified, as the server's verification.pending_of has it)
+const pendingIds = () => [...state.proposals.values()].filter((p) => p.status === "pending" && byCodepilot(p)).map((p) => p.id).sort((a, b) => a - b);
 const idList = (ids) => ids.map((i) => `#${i}`).join(", ");
 
 // A receipt speaks for exactly the changes it tested: any change to the pending set makes it stale.

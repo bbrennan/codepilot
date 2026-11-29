@@ -30,13 +30,13 @@ from starlette.requests import Request
 from starlette.responses import HTMLResponse, JSONResponse, Response, StreamingResponse
 from starlette.websockets import WebSocket
 from starlette.routing import Mount, Route, WebSocketRoute
-from starlette.staticfiles import StaticFiles
 
 from .http_input import HANDLERS, json_body
-from . import (checkpoints, checks, diagnostics, folders, github, images, mentions, models, modes, plans, skills,
-               spec_runs, specs, steering, textfile, traces, uploads, verification, version)
+from . import (checkpoints, checks, diagnostics, folders, github, gitkeep, gitwork, images, mentions, models, modes,
+               plans, replace, skills, spec_runs, specs, steering, textfile, traces, uploads, verification, version)
 from .agent import Agent, history_events
 from .config import TIER_CHOICES, TIERS, Config
+from .static_files import RevalidatedStaticFiles
 from .store import Store
 from .tools import (
     SKIP_DIRS,
@@ -47,10 +47,10 @@ from .tools import (
     _run_command,
     _trace_files,
     apply_proposal,
+    can_apply,
     detect_test_cmd,
     proposal_view,
     revert_proposal,
-    search_code,
     trace_roots,
     unified_diff,
 )
@@ -81,6 +81,7 @@ def create_app(cfg: Config, store: Store | None = None, agent: Agent | None = No
     busy: set[str] = set()
     busy_lock = threading.Lock()
     applying: set[int] = set()  # proposals being applied right now (only touched on the event loop)
+    searches: dict[str, int] = {}  # each session's latest Search view search (only set on the event loop)
     term_token = secrets.token_urlsafe(32)  # new every launch; embedded in the page, required by terminal routes
     from .terminal import TerminalManager
 
@@ -620,23 +621,46 @@ def create_app(cfg: Config, store: Store | None = None, agent: Agent | None = No
                              "left": [_item_json(i) for i in left], "message": checkpoints.summary(reverted, left)})
 
     async def grep(request: Request) -> Response:
+        """The Search view (replace.py: the same matcher and files as Preview replace, not the model's search_code)."""
         ctx = ctx_for(request.path_params["sid"])
-        q = request.query_params.get("q", "")
-        if not q:
+        params = request.query_params
+        if not params.get("q", ""):
             return JSONResponse({"results": []})
+        q = replace.Query(params["q"], **{k: params.get(k) == "1" for k in ("regex", "case", "word")})
+        sid = ctx.session_id
+        mine = searches[sid] = searches.get(sid, 0) + 1  # a newer search in this session stops this one
         try:
-            re.compile(q)
-            pattern = q
-        except re.error:
-            pattern = re.escape(q)
-        glob = request.query_params.get("glob", "")
-        out = await run_in_threadpool(search_code, ctx, pattern, ".", glob, 300)
-        results = []
-        for line in out.splitlines():
-            m = re.match(r"^(.+?):(\d+): (.*)$", line)
-            if m:
-                results.append({"path": m.group(1), "line": int(m.group(2)), "text": m.group(3)})
-        return JSONResponse({"results": results, "truncated": "limit reached" in out})
+            pattern = replace.matcher(q)
+            found = await run_in_threadpool(replace.search, ctx, q, params.get("glob", "").strip(), 300,
+                                            lambda: searches.get(sid) != mine)
+        except replace.ReplaceError as exc:
+            return err(str(exc))
+        return JSONResponse({**found, "matches_empty": replace.matches_empty(pattern)})
+
+    async def replace_preview(request: Request) -> Response:
+        """Preview replace (replace.py): your replacement as changes to review, one per file. Never written here, even
+        with auto-apply: you apply them as any change. Allowed while a turn runs: it only adds changes that wait."""
+        ctx = ctx_for(request.path_params["sid"])
+        data = await json_body(request)
+        text, with_, glob, unsaved = data.get("q"), data.get("with"), data.get("glob", ""), data.get("unsaved", [])
+        switches = {k: data.get(k, False) for k in ("regex", "case", "word")}
+        if not all(isinstance(v, str) for v in (text, with_, glob)):
+            return err("q, with and glob must be text.")
+        if not all(isinstance(v, bool) for v in switches.values()):
+            return err("regex, case and word must be true or false.")
+        if not isinstance(unsaved, list) or not all(isinstance(u, str) for u in unsaved):
+            return err("unsaved must be a list of paths.")
+        q = replace.Query(text, **switches)
+        try:
+            planned = await run_in_threadpool(replace.plan, ctx, q, with_, glob.strip(), unsaved)
+        except replace.ReplaceError as exc:
+            return err(str(exc))
+        # A preview with nothing to change leaves what an earlier one left waiting as it is.
+        waiting = [p.id for p in store.list_proposals(ctx.session_id) if p.status == "pending" and p.source == "user"]
+        made = replace.propose(ctx, planned, replace.label(q, with_)) if planned.changes else []
+        return JSONResponse({"proposals": [_proposal_json(p, ctx.root) for p in made],
+                             "superseded": [_proposal_json(store.get_proposal(i), ctx.root) for i in waiting if made],
+                             "skipped": planned.skipped, "files": len(made), "matches": planned.matches})
 
     async def approve(request: Request) -> Response:
         sid = request.path_params["sid"]
@@ -675,6 +699,10 @@ def create_app(cfg: Config, store: Store | None = None, agent: Agent | None = No
             try:
                 before, after = await run_in_threadpool(apply_proposal, root, prop, folders.added(sess))
             except (ToolError, OSError) as exc:
+                if prop.source == "user" and not can_apply(root, prop, folders.added(sess)):  # (the whole file)
+                    store.set_proposal_status(pid, "outdated")
+                    return err(f"{prop.path} changed since your preview, so this replacement can't be applied: "
+                               "preview it again.", 409)
                 store.set_proposal_status(pid, "failed")
                 return err(str(exc), 409)
             found = await run_in_threadpool(checks.quick_check, root, prop.path)
@@ -783,8 +811,12 @@ def create_app(cfg: Config, store: Store | None = None, agent: Agent | None = No
             if base.stat().st_size > MAX_VIEW_BYTES:
                 return err("File too large to view")
             # The path it was reached by, so a tab, rename or delete refers to the same path the explorer showed.
-            return JSONResponse({"path": asked if asked not in (None, "") else ctx.rel(base),
-                                 "content": base.read_text(errors="replace"), "mtime": str(base.stat().st_mtime_ns)})
+            shown = {"path": asked if asked not in (None, "") else ctx.rel(base), "mtime": str(base.stat().st_mtime_ns)}
+            what = textfile.kind(base)
+            if what == "binary":  # no text to show: the tab says what it is instead
+                return JSONResponse({**shown, "binary": True, "size": base.stat().st_size})
+            return JSONResponse({**shown, "content": base.read_text(errors="replace"),
+                                 **({"encoding": "not-utf8"} if what == "not-utf8" else {})})
         entries = []
         stamp = dir_stamp(base)
 
@@ -841,6 +873,10 @@ def create_app(cfg: Config, store: Store | None = None, agent: Agent | None = No
                 out["files"][rel] = str(path.stat().st_mtime_ns) if path.is_file() else None
             except (ToolError, OSError):
                 out["files"][rel] = None
+        # git's own state (gitwork.stamp): a commit, staging or a reset in the terminal changes no working file.
+        repos = {".": ctx.root, **{str(f): f for f in ctx.folders}}
+        out["git"] = {key: gitwork.stamp(repos[key]) if key in repos else None
+                      for key in [str(k) for k in list(data.get("git") or [])[:20]]}
         return out
 
     async def upload(request: Request) -> Response:
@@ -947,6 +983,17 @@ def create_app(cfg: Config, store: Store | None = None, agent: Agent | None = No
     def restore_from_trash(ctx: ToolContext, trash_id: str) -> dict:
         if not re.fullmatch(r"[\w-]+", trash_id):
             raise FileOpError("Bad trash id.")
+        discarded = gitkeep.read(cfg.home / "trash", trash_id)
+        if discarded is not None:  # the Changes view's Discard (gitkeep.py): back unless the file has changed since
+            repo = Path(discarded["root"])
+            if repo != ctx.root and repo not in ctx.folders:
+                raise FileOpError("That discard belongs to another workspace.", 409)
+            try:
+                back = gitkeep.undo(cfg.home / "trash", trash_id,
+                                    lambda name: workspace_path(ctx, in_folder(ctx, repo, name)))
+            except gitkeep.ChangedSince as exc:
+                raise FileOpError(str(exc), 409) from None
+            return {**back, "dir": False}
         slot = cfg.home / "trash" / trash_id
         try:
             meta = json.loads((slot / "meta.json").read_text())
@@ -1118,35 +1165,106 @@ def create_app(cfg: Config, store: Store | None = None, agent: Agent | None = No
     def git_view(request: Request) -> Response:  # blocking I/O: runs in a worker thread
         ctx = ctx_for(request.path_params["sid"])
 
-        def run(*args: str) -> str:
-            proc = subprocess.run(["git", "--no-pager", "-C", str(ctx.root), *args], capture_output=True,
-                                  text=True, timeout=60, errors="replace")
+        def run(*args: str, at: Path = ctx.root) -> str:  # (in the background: never git's optional locks)
+            proc = subprocess.run(["git", "--no-pager", "--no-optional-locks", "-C", str(at), *args],
+                                  capture_output=True, text=True, timeout=60, errors="replace")
             return proc.stdout if proc.returncode == 0 else ""  # never show git's error text as data
 
-        def git_of(folder: Path) -> dict:  # an added folder: its branch and changed files, under its own heading
-            if not (folder / ".git").exists():
-                return {"path": str(folder), "git": False}
-            def out(*args: str) -> subprocess.CompletedProcess:
-                return subprocess.run(["git", "--no-pager", "-C", str(folder), *args], capture_output=True, text=True,
-                                      timeout=60, errors="replace")
+        def changed(folder: Path) -> dict:  # gitwork.py: each file by its real name, with its kind
+            try:
+                return gitwork.status(folder) or {}
+            except gitwork.GitError:
+                return {"files": [], "total": 0, "dirs": []}
 
-            branch = out("symbolic-ref", "--short", "-q", "HEAD").stdout.strip() \
-                or out("rev-parse", "--short", "HEAD").stdout.strip()
-            # NUL-separated porcelain: the real names (no quoting of spaces or accents; a rename's new name).
-            status = out("status", "--porcelain=v1", "-z")
-            files = folders.git_status(status.stdout) if status.returncode == 0 else []
-            return {"path": str(folder), "git": True, "branch": branch, "files": files}
+        def branch_of(folder: Path) -> str:  # works before the first commit too; a detached HEAD shows its hash
+            return run("symbolic-ref", "--short", "-q", "HEAD", at=folder).strip() \
+                or run("rev-parse", "--short", "HEAD", at=folder).strip()
+
+        def git_of(folder: Path) -> dict:  # an added folder: its branch and changed files, under its own heading
+            if not gitwork.is_repo(folder):
+                return {"path": str(folder), "git": False}
+            return {"path": str(folder), "git": True, "branch": branch_of(folder), "working": working_in(folder),
+                    **changed(folder)}
 
         added = [git_of(f) for f in ctx.folders if f.is_dir()]
-        if not (ctx.root / ".git").exists():
+        if not gitwork.is_repo(ctx.root):
             return JSONResponse({"git": False, "folders": added})
-        # symbolic-ref works before the first commit too; a detached HEAD shows its short hash.
-        branch = run("symbolic-ref", "--short", "-q", "HEAD").strip() or run("rev-parse", "--short", "HEAD").strip()
-        return JSONResponse({"git": True, "branch": branch, "folders": added,
-                             "status": run("status", "--short"),
+        return JSONResponse({"git": True, "branch": branch_of(ctx.root), "folders": added, **changed(ctx.root),
+                             "working": working_in(ctx.root),
                              # The page reads names from a/ and b/: settings like diff.noprefix mustn't change them.
+                             # Against the last commit, staged or not (there's no staging area here): a `git rm`'d
+                             # file is in it too. Before the first commit there's nothing to compare with but the index.
                              "diff": run("-c", "diff.noprefix=false", "-c", "diff.mnemonicPrefix=false", "diff",
-                                         "--src-prefix=a/", "--dst-prefix=b/")[:MAX_VIEW_BYTES]})
+                                         "--src-prefix=a/", "--dst-prefix=b/",
+                                         *(["HEAD"] if run("rev-parse", "--verify", "-q", "HEAD") else []))
+                             [:MAX_VIEW_BYTES]})
+
+    # -- the user's own git actions (gitwork.py): never offered to the model ------------------------------------------
+
+    def working_in(repo: Path) -> bool:
+        """Is a turn running, or paused for an approval, in a session whose folders include repo? (Sessions can share
+        a folder; a paused turn hasn't finished, and the agent may be between two writes of one change.)"""
+        running = [store.get_session(s) for s in list(busy) if store.has_session(s)]
+        paused = [s for s in store.list_sessions(limit=1000) if s.pending]  # (one person's sessions: the recent ones)
+        return any(folders.uses(s, repo) for s in running + paused)
+
+    async def git_action(request: Request, act) -> Response:
+        """Run act(repo, data) for the session's main folder or one of its added folders, as no turn can start in
+        this session, and refused while any session whose folders include that repository is working (the agent may be
+        between two writes of one change). git's own refusal is a 409 with its words."""
+        sid = request.path_params["sid"]
+        ctx = ctx_for(sid)
+        data = await json_body(request)
+        try:
+            repo = folders.repo_for(ctx.root, ctx.folders, data.get("folder"))
+        except ValueError as exc:
+            return err(str(exc))
+        if not gitwork.is_repo(repo):
+            return err(f"{repo.name} isn't the root of a git repository.")
+        with busy_lock:
+            if working_in(repo):
+                return err("codepilot is working in this folder: wait for the turn to finish.", 409)
+            busy.add(sid)
+        try:
+            result = await run_in_threadpool(act, ctx, repo, data)
+        except gitwork.GitError as exc:
+            return err(str(exc), 409)
+        finally:
+            with busy_lock:
+                busy.discard(sid)
+        await run_in_threadpool(retire_stale_proposals, store, sid, ctx.root)
+        return JSONResponse(result)
+
+    async def git_commit(request: Request) -> Response:
+        def act(ctx: ToolContext, repo: Path, data: dict) -> dict:
+            message, paths = data.get("message"), data.get("paths")
+            if not isinstance(message, str) or not isinstance(paths, list) \
+                    or not all(isinstance(p, str) for p in paths):
+                raise gitwork.GitError("A commit needs a message and a list of paths.")
+            return gitwork.commit(repo, message, paths)
+        return await git_action(request, act)
+
+    def in_folder(ctx: ToolContext, repo: Path, name: str) -> str:
+        """A repository's file as the session names it: relative in the main folder, else by its full path."""
+        return name if repo == ctx.root else str(repo / name)
+
+    async def git_discard(request: Request) -> Response:
+        def act(ctx: ToolContext, repo: Path, data: dict) -> dict:
+            path = data.get("path")
+            if not isinstance(path, str) or not path:
+                raise gitwork.GitError("Name the file to discard.")
+
+            def resolve(name: str) -> Path:  # the file operations' own check: inside, and a link is never followed
+                try:
+                    return workspace_path(ctx, in_folder(ctx, repo, name))
+                except (FileOpError, ToolError) as exc:
+                    raise gitwork.GitError(str(exc)) from None
+
+            kept = gitkeep.Kept(cfg.home / "trash", repo, resolve)
+            done = gitwork.discard(repo, path, kept)
+            trash_id = kept.seal(done["names"], done["were_absent"], shown=in_folder(ctx, repo, path))
+            return {"path": in_folder(ctx, repo, path), "gone": done["gone"], "trash_id": trash_id}
+        return await git_action(request, act)
 
     async def notes(request: Request) -> Response:
         sess = store.get_session(request.path_params["sid"])
@@ -1203,7 +1321,7 @@ def create_app(cfg: Config, store: Store | None = None, agent: Agent | None = No
 
     routes = [
         Route("/", index),
-        Mount("/static", app=StaticFiles(directory=STATIC), name="static"),
+        Mount("/static", app=RevalidatedStaticFiles(directory=STATIC), name="static"),
         Route("/api/config", config_view),
         Route("/api/restart", restart_view, methods=["POST"]),
         Route("/api/report", report_view, methods=["POST"]),
@@ -1231,6 +1349,7 @@ def create_app(cfg: Config, store: Store | None = None, agent: Agent | None = No
         Route("/api/sessions/{sid}/compact", compact, methods=["POST"]),
         Route("/api/sessions/{sid}/handoff", handoff, methods=["POST"]),
         Route("/api/sessions/{sid}/grep", needs_workspace(grep)),
+        Route("/api/sessions/{sid}/replace", needs_workspace(replace_preview), methods=["POST"]),
         Route("/api/sessions/{sid}/usage", usage),
         Route("/api/sessions/{sid}/turn-costs", turn_costs),
         Route("/api/budget/override", budget_override, methods=["POST"]),
@@ -1241,6 +1360,8 @@ def create_app(cfg: Config, store: Store | None = None, agent: Agent | None = No
         Route("/api/sessions/{sid}/stat", needs_workspace(disk_stat), methods=["POST"]),
         Route("/api/sessions/{sid}/find", needs_workspace(find)),
         Route("/api/sessions/{sid}/git", needs_workspace(git_view)),
+        Route("/api/sessions/{sid}/git/commit", needs_workspace(git_commit), methods=["POST"]),
+        Route("/api/sessions/{sid}/git/discard", needs_workspace(git_discard), methods=["POST"]),
         Route("/api/sessions/{sid}/fs", needs_workspace(fs), methods=["POST"]),
         Route("/api/sessions/{sid}/upload", needs_workspace(upload), methods=["PUT"]),
         Route("/api/sessions/{sid}/raw", needs_workspace(raw_file)),
@@ -1339,14 +1460,16 @@ def _review_batch(store: Store, sid: str) -> list[int]:
     between doesn't forget them, and reviewing the rest still carries on)."""
     last = store.last_message(sid)
     ended = store.message_created(last[0]) if last else None
-    return [p.id for p in store.list_proposals(sid) if p.status == "pending"
-            or (ended is not None and p.status == "applied" and (p.applied_at or 0) >= ended)]
+    return [p.id for p in store.list_proposals(sid) if p.source != "user" and (p.status == "pending"
+            or (ended is not None and p.status == "applied" and (p.applied_at or 0) >= ended))]  # (yours aren't its)
 
 
 def _proposal_json(prop, root: Path | None = None) -> dict:
     """Proposal with a full-context diff: from the saved before/after text once applied, else against the file."""
     if prop.after_text is not None:
         return proposal_view(prop, unified_diff(prop.path, prop.before_text or "", prop.after_text))
+    if prop.source == "user":  # your replacement: the whole file, as previewed (it applies only to that)
+        return proposal_view(prop, unified_diff(prop.path, prop.old_text, prop.new_text))
     if root is not None and prop.status == "pending":
         target = root / prop.path
         try:

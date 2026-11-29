@@ -14,17 +14,20 @@ async function setFolders(body) {
   if (state.changingFolders) return toast("Already changing this session's folders: one moment.", true);
   const sid = state.sid;
   state.changingFolders = true; // editFile waits; open editors are read-only until the session reloads
-  $$("#editor textarea").forEach((t) => { t.readOnly = true; });
+  $$("#editor textarea").forEach((t) => { t.readOnly = true; }); codeEditor()?.readOnly(true); // (editor.js)
   try {
     const d = await api(`/api/sessions/${sid}`, { method: "PATCH", body });
     if (state.sid !== sid) { loadSessions(); return; } // you've opened another session meanwhile: leave it be
     // Reopened as the server now has it: changes rebased onto the new main folder, or outdated by a removed one.
     if (d.session) await openSession(sid);
   } catch (err) { toast(err.message, true); }
-  finally { state.changingFolders = false; $$("#editor textarea").forEach((t) => { t.readOnly = false; }); }
+  finally {
+    state.changingFolders = false;
+    $$("#editor textarea").forEach((t) => { t.readOnly = false; }); codeEditor()?.readOnly(false);
+  }
 }
-const browseNear = () => browseFolder(dirOf(state.workspace) || state.workspace || state.cfg.default_repo || "");
-async function addFolder() { const path = await browseNear(); if (path) await setFolders({ folders: [...addedFolders(), path] }); }
+const browseNear = (how) => browseFolder(dirOf(state.workspace) || state.workspace || state.cfg.default_repo || "", how);
+async function addFolder() { const path = await browseNear({ title: "Add folder", action: "Add" }); if (path) await setFolders({ folders: [...addedFolders(), path] }); }
 async function openFolderInNewSession() { const path = await browseNear(); if (path) await newSession(path); }
 const removeFolder = (path) => setFolders({ folders: addedFolders().filter((p) => p !== path) });
 // Another main folder closes the open files (their paths are the main folder's): not while one has unsaved edits.
@@ -89,15 +92,4 @@ $("#tree").addEventListener("contextmenu", (e) => {
 function shownPath(p) {
   const f = addedFolders().find((a) => p === a || p.startsWith(a + "/"));
   return f ? base(f) + p.slice(f.length) : p;
-}
-
-// The Changes view: each added folder that's a git checkout, under its own heading with its branch.
-function addedGit(list) {
-  for (const g of list || []) {
-    if (!g.git) continue;
-    const files = g.files || [];
-    $("#gitList").insertAdjacentHTML("beforeend", `<div class="group-head" title="${esc(tilde(g.path))}">${esc(base(g.path))} <span class="muted">· ${esc(g.branch)}</span></div>`
-      + (files.map((f) => { const path = `${g.path}/${f.path}`; return `<div class="row" data-gitfile="${esc(path)}">${fileIcon(path)}<span class="name">${esc(f.path)}</span><span class="meta mono">${esc(f.code)}</span></div>`; }).join("")
-        || '<div class="hint" style="padding:0 14px">Clean working tree.</div>'));
-  }
 }

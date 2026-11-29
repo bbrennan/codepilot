@@ -1,5 +1,7 @@
 from dataclasses import replace
 
+import pytest
+
 from fakes import FakeLLM, tool_use
 
 from codepilot.agent import Agent, history_events, is_user_turn
@@ -83,6 +85,73 @@ def test_proposal_outcome_reported_on_next_turn(cfg, store, repo):
     last_user = llm.calls[-1]["messages"][-1]["content"]
     assert last_user[0]["text"] == "done"
     assert "Proposal #1 (agent/core.py) was applied by the user." in last_user[-1]["text"]
+
+
+def _replacement(store, sess, repo, status="applied"):
+    """The user's own Preview replace of "add" in agent/core.py (spec search-replace), then applied or rejected."""
+    from codepilot import replace as rp
+    from codepilot.tools import ToolContext, apply_proposal
+
+    ctx = ToolContext(root=repo.resolve(), cfg=None, store=store, session_id=sess.id)
+    q = rp.Query("add")
+    [p] = rp.propose(ctx, rp.plan(ctx, q, "plus", "agent/*"), rp.label(q, "plus"))
+    if status == "applied":
+        store.record_applied(p.id, *apply_proposal(repo.resolve(), p))
+    else:
+        store.set_proposal_status(p.id, status)
+    return p
+
+
+def _turn_text(llm):
+    return llm.calls[-1]["messages"][-1]["content"][-1]["text"]
+
+
+def test_codepilot_is_told_of_the_users_applied_replacement_as_theirs(cfg, store, repo):
+    """Spec search-replace 3.1: told as the user's own change, at the next message, through the turn context."""
+    llm = FakeLLM([[{"text": "one"}], [{"text": "two"}]])
+    agent = Agent(cfg, store, llm=llm)
+    sess = store.create_session(str(repo), "main")
+    list(agent.chat(sess.id, "hello"))
+    p = _replacement(store, sess, repo)
+    list(agent.chat(sess.id, "next"))
+    text = _turn_text(llm)
+    assert f'The user replaced text in agent/core.py themselves (change #{p.id}: Replace "add" with "plus").' in text
+    assert f"Proposal #{p.id}" not in text  # never as if codepilot had proposed it
+    assert llm.calls[0]["system"] == llm.calls[1]["system"]  # the frozen system prompt, byte for byte
+
+
+@pytest.mark.parametrize("status", ["rejected", "outdated", "superseded"])
+def test_codepilot_isnt_told_of_a_replacement_that_wasnt_applied(cfg, store, repo, status):
+    llm = FakeLLM([[{"text": "ok"}]])
+    agent = Agent(cfg, store, llm=llm)
+    sess = store.create_session(str(repo), "main")
+    p = _replacement(store, sess, repo, status)
+    list(agent.chat(sess.id, "next"))
+    assert f"#{p.id}" not in _turn_text(llm) and "replaced" not in _turn_text(llm)
+
+
+def test_with_auto_apply_a_replacement_applied_mid_turn_is_still_told(cfg, store, repo):
+    """propose_edit's auto-apply marked every outcome as heard, so one applied during the turn was never told."""
+    llm = FakeLLM([[tool_use("t1", "read_file", path="tests/test_core.py")],
+                   [tool_use("t2", "propose_edit", path="tests/test_core.py", old_text="== 3", new_text="== 3  # ok")],
+                   [{"text": "done"}], [{"text": "next"}]])
+    agent = Agent(cfg, store, llm=llm)
+    sess = store.create_session(str(repo), "main")
+    store.update_session(sess.id, context_state={"auto_apply": True})
+    read = agent.tools["read_file"].fn
+    mine = []
+
+    def read_then_replace(ctx, **kw):  # you apply your replacement while codepilot works
+        mine.append(_replacement(store, sess, repo))
+        return read(ctx, **kw)
+
+    agent.tools["read_file"].fn = read_then_replace
+    list(agent.chat(sess.id, "add a comment"))
+    assert "# ok" in (repo / "tests/test_core.py").read_text()  # codepilot's own change was applied
+    list(agent.chat(sess.id, "and now?"))
+    text = _turn_text(llm)
+    assert f"The user replaced text in agent/core.py themselves (change #{mine[0].id}" in text
+    assert "was applied by the user" not in text  # codepilot's auto-applied change was told in its tool result
 
 
 def test_compaction_summarises_old_turns(cfg, store, repo):

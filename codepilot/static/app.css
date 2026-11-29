@@ -2,8 +2,10 @@
 :root {
   --bg-0: #0d0f13; --bg-1: #121419; --bg-2: #16191f; --bg-3: #1c2027; --bg-4: #242934;
   --line: #262b35; --line-2: #313744;
-  --fg: #d4d8df; --fg-2: #a9b0bc; --muted: #7a8291; --faint: #5a6170;
-  --accent: #5b8cff; --accent-2: #3e6fe6; --accent-fg: #ffffff; --accent-soft: rgba(91, 140, 255, .14);
+  --fg: #d4d8df; --fg-2: #a9b0bc; --muted: #8a92a1; --faint: #6b7383;
+  /* --accent is links, focus rings and selection; --accent-fill is a solid button under --accent-fg text (4.5:1 or more,
+     tests/e2e/test_design_tokens_ui.py), -2 its hover. */
+  --accent: #5b8cff; --accent-fill: #3e6fe6; --accent-fill-2: #325fd0; --accent-fg: #ffffff; --accent-soft: rgba(91, 140, 255, .14);
   --ok: #4cc38a; --warn: #e5b450; --err: #f2706c; --info: #62b6f7;
   --add-bg: rgba(76, 195, 138, .13); --add-fg: #8fe0b2; --del-bg: rgba(242, 112, 108, .13); --del-fg: #f6a7a4;
   --sel: rgba(91, 140, 255, .18); --hl-line: rgba(229, 180, 80, .14);
@@ -24,9 +26,9 @@
   :root:not([data-theme="dark"]) {
     --bg-0: #e9ecf1; --bg-1: #f3f5f8; --bg-2: #ffffff; --bg-3: #eef1f5; --bg-4: #e3e7ee;
     --line: #dde1e8; --line-2: #cfd5df;
-    --fg: #1f2430; --fg-2: #3b4352; --muted: #6a7282; --faint: #9aa1ad;
-    --accent: #3f6fe8; --accent-2: #2f5dd4; --accent-soft: rgba(63, 111, 232, .12);
-    --ok: #1d8a52; --warn: #a86f08; --err: #c93a36; --info: #1f7fc4;
+    --fg: #1f2430; --fg-2: #3b4352; --muted: #5c6474; --faint: #7f8795;
+    --accent: #255be5; --accent-fill: #3a68de; --accent-fill-2: #2f5dd4; --accent-soft: rgba(63, 111, 232, .12);
+    --ok: #17764a; --warn: #8d5d07; --err: #bc3633; --info: #1a6ba6;
     --add-bg: #e6f6ec; --add-fg: #1b6b3e; --del-bg: #fdecec; --del-fg: #a12e2b;
     --sel: rgba(63, 111, 232, .14); --hl-line: rgba(220, 160, 40, .16); --shadow: 0 8px 30px rgba(20, 30, 50, .18);
     --syn-kw: #8e3fb8; --syn-str: #2f7d32; --syn-num: #b35900; --syn-fn: #2858c7; --syn-com: #8a93a3;
@@ -37,9 +39,9 @@
 :root[data-theme="light"] {
   --bg-0: #e9ecf1; --bg-1: #f3f5f8; --bg-2: #ffffff; --bg-3: #eef1f5; --bg-4: #e3e7ee;
   --line: #dde1e8; --line-2: #cfd5df;
-  --fg: #1f2430; --fg-2: #3b4352; --muted: #6a7282; --faint: #9aa1ad;
-  --accent: #3f6fe8; --accent-2: #2f5dd4; --accent-soft: rgba(63, 111, 232, .12);
-  --ok: #1d8a52; --warn: #a86f08; --err: #c93a36; --info: #1f7fc4;
+  --fg: #1f2430; --fg-2: #3b4352; --muted: #5c6474; --faint: #7f8795;
+  --accent: #255be5; --accent-fill: #3a68de; --accent-fill-2: #2f5dd4; --accent-soft: rgba(63, 111, 232, .12);
+  --ok: #17764a; --warn: #8d5d07; --err: #bc3633; --info: #1a6ba6;
   --add-bg: #e6f6ec; --add-fg: #1b6b3e; --del-bg: #fdecec; --del-fg: #a12e2b;
   --sel: rgba(63, 111, 232, .14); --hl-line: rgba(220, 160, 40, .16); --shadow: 0 8px 30px rgba(20, 30, 50, .18);
   --syn-kw: #8e3fb8; --syn-str: #2f7d32; --syn-num: #b35900; --syn-fn: #2858c7; --syn-com: #8a93a3;
@@ -49,6 +51,9 @@
 
 * { box-sizing: border-box; }
 
+/* For screen readers only: in the page, not on screen (the live regions that announce, a11y.js). */
+.sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; border: 0; overflow: hidden;
+  clip-path: inset(50%); white-space: nowrap; }
 /* Keyboard focus is always visible (only for the keyboard: a click doesn't draw it). Text fields keep their own focus
    style, an accent border and soft ring (.field:focus, .composer-box:focus-within). */
 :where(button, a, select, input, textarea, summary, [tabindex], [role="button"]):focus-visible {
@@ -57,7 +62,10 @@
 /* Inside a solid accent button the ring would vanish into the fill: there it takes the button's text colour. */
 :where(.btn.primary, .send):focus-visible { outline-color: var(--accent-fg); }
 /* Controls that set outline: none for the mouse still show the keyboard. */
-.code-edit:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+/* The editor's focus ring (editor.js), round the line numbers and the text as the textarea's was: drawn over the
+   editor, as the host's own outline would be painted under the editor's layers (its gutter is sticky, on top). */
+.code-edit:focus-within::after { content: ""; position: absolute; inset: 0; z-index: 300; pointer-events: none;
+  outline: 2px solid var(--accent); outline-offset: -2px; }
 .palette-box input:focus-visible { border-bottom-color: var(--accent); }
 /* Buttons and rows answer hover and press, quickly, unless the system asks for less motion. */
 :where(button, .btn, .icon-btn, .row, .tab, .opt, .mi, .rv-item, .chip-btn, .seg button) {
@@ -85,10 +93,12 @@ svg.i { width: 16px; height: 16px; flex: none; stroke: currentColor; fill: none;
   grid-template-rows: 38px minmax(0, 1fr) 24px;
   grid-template-areas: "title title title title title title" "act side rs1 center rs2 chat" "status status status status status status";
 }
-.ide.no-sidebar { grid-template-columns: 48px 0 0 minmax(280px, 1fr) 4px var(--chat-w); }
+/* auto-no-sidebar: layout.js has the sidebar step aside where the editor couldn't keep 400px; hidden as if you had. */
+.ide.no-sidebar, .ide.auto-no-sidebar { grid-template-columns: 48px 0 0 minmax(280px, 1fr) 4px var(--chat-w); }
 .ide.no-chat { grid-template-columns: 48px var(--sidebar-w) 4px minmax(280px, 1fr) 0 0; }
-.ide.no-sidebar.no-chat { grid-template-columns: 48px 0 0 minmax(280px, 1fr) 0 0; }
-.ide.no-sidebar .sidebar, .ide.no-sidebar #sidebarResizer, .ide.no-chat .chat, .ide.no-chat #chatResizer { display: none; }
+.ide.no-sidebar.no-chat, .ide.auto-no-sidebar.no-chat { grid-template-columns: 48px 0 0 minmax(280px, 1fr) 0 0; }
+.ide.no-sidebar .sidebar, .ide.no-sidebar #sidebarResizer, .ide.no-chat .chat, .ide.no-chat #chatResizer,
+.ide.auto-no-sidebar .sidebar, .ide.auto-no-sidebar #sidebarResizer { display: none; }
 .titlebar { grid-area: title; }
 .activitybar { grid-area: act; }
 .sidebar { grid-area: side; }
@@ -123,7 +133,7 @@ svg.i { width: 16px; height: 16px; flex: none; stroke: currentColor; fill: none;
 .activitybar button svg { width: 22px; height: 22px; stroke-width: 1.6; }
 .activitybar button:hover { color: var(--fg-2); }
 .activitybar button.on { color: var(--fg); border-left-color: var(--accent); }
-.badge { position: absolute; right: 7px; bottom: 7px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: var(--r-pill); background: var(--accent); color: var(--accent-fg); font-size: var(--fs-xs); font-weight: 700; line-height: 16px; text-align: center; }
+.badge { position: absolute; right: 7px; bottom: 7px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: var(--r-pill); background: var(--accent-fill); color: var(--accent-fg); font-size: var(--fs-xs); font-weight: 700; line-height: 16px; text-align: center; }
 
 /* ---------- sidebar ---------- */
 .sidebar { background: var(--bg-1); min-width: 0; min-height: 0; display: flex; flex-direction: column; }
@@ -137,6 +147,16 @@ svg.i { width: 16px; height: 16px; flex: none; stroke: currentColor; fill: none;
 .group-head { font-size: var(--fs-sm); font-weight: 650; text-transform: uppercase; letter-spacing: .5px; color: var(--muted); padding: 10px 14px 4px; }
 .group-head .mono { text-transform: none; letter-spacing: 0; } /* a path in a heading is shown as written */
 details.explain > summary { cursor: pointer; list-style: none; }
+/* Memory's sections (memoryview.js): the heading folds; a count sits at its end; a long heading wraps, never cut */
+details.mem-sec > summary { cursor: pointer; list-style: none; display: flex; align-items: baseline; gap: 6px; padding-left: 2px; padding-right: 2px; }
+details.mem-sec > summary::-webkit-details-marker { display: none; }
+details.mem-sec > summary::before { content: ""; flex: none; align-self: center; width: 5px; height: 5px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg); margin: 0 2px 0 1px; transition: transform .12s; }
+details.mem-sec[open] > summary::before { transform: rotate(45deg); }
+details.mem-sec > summary:hover { color: var(--fg-2); }
+.mem-title { min-width: 0; overflow-wrap: anywhere; }
+.mem-count { margin-left: auto; flex: none; text-transform: none; letter-spacing: 0; font-weight: 500; color: var(--faint); font-variant-numeric: tabular-nums; }
+details.mem-sec[open] { padding-bottom: 2px; }
+#memoryView .btn { height: auto; min-height: 26px; padding-block: 4px; white-space: normal; text-align: left; max-width: 100%; } /* a narrow sidebar */
 details.explain > summary::after { content: " ▸"; } details.explain[open] > summary::after { content: " ▾"; }
 .hint { color: var(--muted); font-size: var(--fs-ui); margin: 6px 2px; }
 .field { background: var(--bg-2); border: 1px solid var(--line); border-radius: var(--r-md); padding: 5px 8px; outline: none; width: 100%; }
@@ -174,7 +194,37 @@ input[type="checkbox"][role="switch"]:focus-visible { outline: 2px solid var(--a
 .row .name { overflow: hidden; text-overflow: ellipsis; flex: 1; min-width: 0; }
 .row .meta { color: var(--faint); font-size: var(--fs-sm); }
 .row .hover-act { display: none; margin: -4px 0; } /* no taller than the row, so hovering never moves the rows below */
-.row:hover .hover-act { display: inline-grid; }
+.row:hover .hover-act, .row:focus-within .hover-act { display: inline-grid; }
+/* git (gitview.js): a letter per changed file and a dot per folder holding one, in the Explorer and Changes. The letter
+   is what tells them apart; the colour only helps. */
+.gmark { flex: none; min-width: 1.2ch; text-align: center; font: 650 var(--fs-sm) var(--mono); }
+.gmark[data-kind="modified"], [data-git="modified"] > .name, [data-git="modified"] .gname .name { color: var(--warn); }
+.gmark[data-kind="untracked"], .gmark[data-kind="added"], [data-git="untracked"] > .name, [data-git="added"] > .name,
+  [data-git="untracked"] .gname .name, [data-git="added"] .gname .name { color: var(--ok); }
+.gmark[data-kind="renamed"], [data-git="renamed"] > .name, [data-git="renamed"] .gname .name { color: var(--info); }
+.gmark[data-kind="deleted"], .gmark[data-kind="conflict"], [data-git="deleted"] .gname .name,
+  [data-git="conflict"] > .name, [data-git="conflict"] .gname .name { color: var(--err); }
+[data-git="deleted"] .gname .name { text-decoration: line-through; }
+.gmark.dot { color: var(--warn); font-size: var(--fs-xs); }
+/* A Changes row holds controls, so the row isn't the button: its name is (one Tab stop each). */
+.row.git-row { cursor: default; }
+.gname { all: unset; display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; cursor: pointer; border-radius: 4px; }
+.gname:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.git-more { padding: 0 14px; }
+/* Discard: seen on hover and on focus, but always there, so it's a Tab stop in both directions. */
+.git-row .gdiscard { flex: none; margin: -4px 0; opacity: 0; }
+.git-row:hover .gdiscard, .git-row:focus-within .gdiscard { opacity: 1; }
+/* Commit (gitview.js): a tick box per file, a count above them, and a message box with Commit under them. */
+.git-head { display: flex; align-items: center; gap: 6px; min-height: 24px; padding: 2px 10px 2px 14px;
+  color: var(--muted); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
+.gtick, .gtick-all { flex: none; margin: 0; accent-color: var(--accent); }
+.git-commit { display: flex; flex-direction: column; gap: 6px; padding: 6px 10px 12px 14px; }
+.git-commit textarea { resize: vertical; min-height: 46px; font: inherit; }
+.git-commit-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; min-width: 0; }
+.git-commit-bar .btn { flex: none; }
+.git-why { margin: 0; min-width: 0; }
+.git-commit .banner { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 160px; overflow: auto;
+  font-family: var(--mono); font-size: var(--fs-sm); }
 
 /* sessions */
 .sess-search { padding: 8px 10px 4px; }
@@ -188,7 +238,7 @@ input[type="checkbox"][role="switch"]:focus-visible { outline: 2px solid var(--a
 .session .t { font-weight: 550; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-right: 24px; color: var(--fg); }
 .session .r { font-size: var(--fs-sm); color: var(--muted); font-family: var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: flex; gap: 6px; align-items: center; }
 .session .del { position: absolute; right: 6px; top: 7px; display: none; }
-.session:hover .del { display: inline-grid; }
+.session:hover .del, .session:focus-within .del { display: inline-grid; }
 .spinner { width: 10px; height: 10px; border-radius: 50%; border: 2px solid var(--accent); border-right-color: transparent; animation: spin .8s linear infinite; display: inline-block; flex: none; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
@@ -201,15 +251,40 @@ input[type="checkbox"][role="switch"]:focus-visible { outline: 2px solid var(--a
 .tree .ficon.dir { color: var(--syn-type); }
 .tree .ficon.file { color: var(--faint); }
 .tree .row[draggable="true"] { cursor: grab; }
+.wrap-any { overflow-wrap: anywhere; min-width: 0; } /* a long path or message wraps rather than running under the edge */
 .empty-state { padding: 18px 16px; color: var(--muted); font-size: var(--fs-ui); line-height: 1.55; }
 .empty-state .btn { margin-top: 10px; }
 
 /* search results */
+/* The box with its three switches inside its right end, as an editor's find box has them. */
+.grep-box { position: relative; }
+.grep-box .field { padding-right: 76px; }
+.grep-opts { position: absolute; top: 0; bottom: 0; right: 3px; display: flex; align-items: center; gap: 1px; }
+.grep-opt { width: 23px; height: 20px; padding: 0; border: 1px solid transparent; border-radius: var(--r-sm); background: none; color: var(--muted); font: 600 11px/1 var(--mono); display: inline-grid; place-items: center; }
+.grep-opt:hover { color: var(--fg); background: var(--bg-3); }
+.grep-opt[aria-pressed="true"] { color: var(--fg); background: var(--accent-soft); border-color: var(--accent); }
+.grep-opt u { text-underline-offset: 2px; }
+/* The chevron opens Replace below the box; both fields share one column, so they line up. */
+.grep-form { display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: 3px; align-items: start; }
+.grep-chev { width: 16px; height: 28px; padding: 0; border: 0; border-radius: var(--r-sm); background: none; color: var(--muted); display: grid; place-items: center; }
+.grep-chev:hover { color: var(--fg); background: var(--bg-3); }
+.grep-chev svg { width: 14px; height: 14px; transform: rotate(-90deg); transition: transform .1s; }
+.grep-chev[aria-expanded="true"] svg { transform: none; }
+.grep-fields > * + * { margin-top: 6px; }
+.replace-acts { display: flex; margin-top: 6px; }
+#replaceNote:empty, #replaceSkipped:empty { display: none; }
+#replaceNote { margin-top: 6px; }
+#replaceNote .btn { margin-top: 4px; }
+#replaceSkipped { margin-top: 6px; font-size: var(--fs-ui); }
+#replaceSkipped .rs-row { margin-top: 3px; min-width: 0; }
+#replaceSkipped .rs-row .name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#replaceSkipped .rs-row .why { display: block; color: var(--muted); padding-left: 8px; overflow-wrap: anywhere; }
+#grepStatus.err { color: var(--err); }
 .grep-file { margin-top: 8px; }
 .grep-file > .row { padding-left: 4px; font-weight: 550; color: var(--fg); }
 .grep-hit { padding: 2px 6px 2px 22px; font-family: var(--mono); font-size: var(--fs-ui); color: var(--fg-2); cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; border-radius: var(--r-sm); }
 .grep-hit:hover { background: var(--bg-3); }
-.grep-hit b { color: var(--faint); font-weight: 400; margin-right: 6px; }
+.grep-hit b { color: var(--faint); font-weight: 400; margin-right: 6px; display: inline-block; text-align: right; min-width: var(--ln-w, 0); } /* one column per file */
 .grep-hit mark { background: var(--hl-line); color: inherit; border-radius: var(--r-sm); }
 
 /* ---------- editor ---------- */
@@ -232,19 +307,28 @@ input[type="checkbox"][role="switch"]:focus-visible { outline: 2px solid var(--a
 .ed-bar .btn { flex: none; }
 .crumbs b { color: var(--fg-2); font-weight: 500; }
 .ed-scroll { flex: 1; overflow: auto; min-height: 0; }
+/* filekinds.js: a file that isn't UTF-8 (shown, not editable here) and a binary file (not shown as text) */
+.enc-note { display: flex; align-items: center; gap: 6px; flex: none; padding: 4px 12px; border-bottom: 1px solid var(--line); background: var(--bg-1); color: var(--warn); font-size: var(--fs-ui); }
+.enc-note svg { width: 13px; height: 13px; flex: none; }
+.bin-file { display: flex; flex-direction: column; align-items: center; gap: 6px; padding-top: 15vh; text-align: center; }
+.bin-file svg { width: 28px; height: 28px; color: var(--faint); }
+.bin-file b { color: var(--fg-2); font-family: var(--mono); font-weight: 500; }
 .code-view { display: grid; grid-template-columns: auto 1fr; font: var(--fs-ui)/20px var(--mono); min-width: max-content; position: relative; }
 .gutter { text-align: right; color: var(--faint); user-select: none; padding: 6px 12px 24px 16px; position: sticky; left: 0; background: var(--bg-2); z-index: 1; }
 .gutter div { cursor: pointer; height: 20px; }
 .gutter div:hover { color: var(--fg-2); }
 .gutter div.sel { color: var(--accent); font-weight: 600; }
+/* The line numbers as one tab stop: the line you're on, while they have focus. */
+.gutter:focus-visible { outline-offset: -2px; }
+.gutter:focus .at { color: var(--fg); background: var(--bg-4); border-radius: var(--r-sm); }
 .code-wrap { position: relative; padding: 6px 24px 24px 8px; }
 .code-wrap pre { margin: 0; font: inherit; tab-size: 4; position: relative; z-index: 1; }
 .line-hl { position: absolute; left: 0; right: 0; height: 20px; background: var(--sel); pointer-events: none; }
 .line-hl.flash { background: var(--hl-line); }
 .btn { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border-radius: var(--r-md); border: 1px solid var(--line-2); background: var(--bg-3); color: var(--fg); font-size: var(--fs-ui); white-space: nowrap; }
 .btn:hover { border-color: var(--faint); }
-.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); font-weight: 600; }
-.btn.primary:hover { background: var(--accent-2); }
+.btn.primary { background: var(--accent-fill); border-color: var(--accent-fill); color: var(--accent-fg); font-weight: 600; }
+.btn.primary:hover { background: var(--accent-fill-2); }
 .btn.danger { color: var(--err); }
 .btn.ghost { background: transparent; border-color: transparent; color: var(--muted); }
 .btn.ghost:hover { color: var(--fg); background: var(--bg-3); }
@@ -280,6 +364,10 @@ kbd { font: var(--fs-sm) var(--mono); padding: 1px 6px; border: 1px solid var(--
 /* The file's name is shown whole; a long one wraps the header onto a second row rather than push the buttons out. */
 .rv-main > .ed-bar { flex-wrap: wrap; height: auto; min-height: 30px; padding-block: 2px; row-gap: 2px; }
 .rv-main .crumbs { flex: 0 1 auto; white-space: normal; overflow-wrap: anywhere; overflow: visible; }
+/* Apply, Reject (or Undo) and Open file wrap as one, under a long path, never one by one. A narrow editor puts the
+   change list above the diff (below), so the pane is never narrower than the three; if it were, they would wrap among
+   themselves rather than be cut off. */
+.rv-acts { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; flex: none; max-width: 100%; }
 .status { font-size: var(--fs-sm); padding: 1px 7px; border-radius: var(--r-pill); border: 1px solid var(--line-2); text-transform: lowercase; }
 .status.pending { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 40%, transparent); }
 .status.applied { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 40%, transparent); }
@@ -316,8 +404,9 @@ kbd { font: var(--fs-sm) var(--mono); padding: 1px 6px; border: 1px solid var(--
 .panel { height: var(--panel-h); flex: none; display: flex; flex-direction: column; background: var(--bg-2); min-height: 0; }
 .ide.no-panel .panel, .ide.no-panel #panelResizer { display: none; }
 .panel-tabs { display: flex; align-items: center; gap: 2px; height: 32px; padding: 0 8px 0 10px; flex: none; }
-.panel-tabs > button:not(.icon-btn) { border: 0; background: none; color: var(--muted); font-size: var(--fs-sm); font-weight: 650; text-transform: uppercase; letter-spacing: .6px; padding: 8px 8px 6px; border-bottom: 1px solid transparent; }
-.panel-tabs > button.on { color: var(--fg); border-bottom-color: var(--accent); }
+.ptabs { display: flex; align-items: center; gap: 2px; flex: none; }
+.ptabs > button { border: 0; background: none; color: var(--muted); font-size: var(--fs-sm); font-weight: 650; text-transform: uppercase; letter-spacing: .6px; padding: 8px 8px 6px; border-bottom: 1px solid transparent; }
+.ptabs > button.on { color: var(--fg); border-bottom-color: var(--accent); }
 .count { display: inline-block; min-width: 16px; padding: 0 5px; border-radius: var(--r-pill); background: var(--bg-4); color: var(--fg-2); font-size: var(--fs-xs); text-align: center; margin-left: 4px; }
 .panel-body { flex: 1; overflow: auto; min-height: 0; padding: 0 12px 10px; }
 .act { display: grid; grid-template-columns: 64px 74px 1fr; gap: 10px; font: var(--fs-ui)/20px var(--mono); padding: 1px 4px; border-radius: var(--r-sm); }
@@ -399,9 +488,19 @@ kbd { font: var(--fs-sm) var(--mono); padding: 1px 6px; border: 1px solid var(--
 .msg.assistant h3 { font-size: var(--fs-body); margin: .9em 0 .3em; }
 .msg.assistant ul, .msg.assistant ol { padding-left: 1.3em; margin: .3em 0; }
 .msg.assistant li { margin: .15em 0; }
-.msg.assistant pre { background: var(--bg-0); border: 1px solid var(--line); border-radius: var(--r-md); padding: 10px 12px; overflow: auto; font: var(--fs-ui)/1.55 var(--mono); position: relative; }
-.msg.assistant pre .copy { position: absolute; top: 6px; right: 6px; opacity: 0; }
-.msg.assistant pre:hover .copy { opacity: 1; }
+/* Code blocks from md(): in a reply and in the second-opinion card alike */
+:is(.msg.assistant, .card.advisor .md) pre { background: var(--bg-0); border: 1px solid var(--line); border-radius: var(--r-md); padding: 10px 12px; overflow: auto; font: var(--fs-ui)/1.55 var(--mono); position: relative; }
+:is(.msg.assistant, .card.advisor .md) pre .copy { position: absolute; top: 6px; right: 6px; opacity: 0; }
+:is(.msg.assistant, .card.advisor .md) pre:is(:hover, :focus-within) .copy { opacity: 1; }
+/* The fence's language, as written, left of Copy: in a band above the code, so neither covers a long first line */
+:is(.msg.assistant, .card.advisor .md) pre[data-lang]:not([data-lang=""]) { padding-top: 32px; }
+:is(.msg.assistant, .card.advisor .md) pre[data-lang]:not([data-lang=""])::before { content: attr(data-lang); position: absolute; top: 6px; right: 34px; height: 22px; line-height: 22px; padding: 0 4px; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--faint); background: var(--bg-0); font: var(--fs-xs)/22px var(--sans); border-radius: var(--r-sm); pointer-events: none; }
+/* A reply's Copy: at its end, where you are once you've read it, inside its own bottom margin; shown on hover or focus */
+.reply-actions { display: flex; justify-content: flex-end; margin: 2px 0 -8px; opacity: 0; pointer-events: none; }
+.msg.assistant:is(:hover, :focus-within) > .reply-actions { opacity: 1; pointer-events: auto; }
+.reply-actions button { border: 1px solid var(--line-2); background: var(--bg-2); color: var(--muted); width: 26px; height: 24px; border-radius: var(--r-md); display: grid; place-items: center; cursor: pointer; box-shadow: var(--shadow); }
+.reply-actions button:hover { background: var(--bg-4); color: var(--fg); }
+.reply-actions svg { width: 13px; height: 13px; }
 .msg.assistant :not(pre) > code { background: var(--bg-3); border: 1px solid var(--line); border-radius: var(--r-sm); padding: 0 4px; font: var(--fs-ui) var(--mono); }
 a.loc { color: var(--accent); cursor: pointer; text-decoration: none; }
 a.loc:hover { text-decoration: underline; }
@@ -417,6 +516,7 @@ a.loc:hover { text-decoration: underline; }
 .step-group > .group-steps { padding: 6px 8px 0; }
 .tool .st { font-size: var(--fs-sm); white-space: nowrap; color: var(--muted); display: flex; align-items: center; gap: 5px; }
 .tool .st.ok { color: var(--ok); } .tool .st.err { color: var(--err); } .tool .st.warn { color: var(--warn); }
+.tool .st.waiting { color: var(--warn); } /* waiting for your approval; a denied step keeps the muted colour */
 .tool .ticon svg { width: 14px; height: 14px; color: var(--muted); }
 .tool pre { margin: 0; padding: 8px 10px; border-top: 1px solid var(--line); max-height: 300px; overflow: auto; white-space: pre-wrap; word-break: break-word; font: var(--fs-sm)/1.5 var(--mono); color: var(--fg-2); }
 .subs { border-top: 1px solid var(--line); padding: 4px 10px 6px 30px; font: var(--fs-sm)/1.6 var(--mono); color: var(--muted); max-height: 120px; overflow: auto; }
@@ -525,15 +625,19 @@ a.loc:hover { text-decoration: underline; }
 .composer-box:focus-within { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
 .composer-box.drop { border-color: var(--accent); border-style: dashed; }
 .composer textarea { width: 100%; border: 0; outline: 0; background: transparent; resize: none; min-height: 22px; max-height: min(220px, 26vh); line-height: 1.5; padding: 0; }
-.composer-row { display: flex; align-items: center; gap: 8px; margin-top: 4px; }
+/* When the row is too narrow, the actions move to a line of their own as a whole, right-aligned: Stop and Send are never
+   the controls cut off (Steer and Queue join them while a turn runs). */
+.composer-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; row-gap: 4px; margin-top: 4px; }
+.composer-opts { display: flex; gap: 8px; flex: 0 1 auto; min-width: 0; }
+.composer-acts { display: flex; align-items: center; gap: 8px; flex: none; margin-left: auto; }
 .chip-btn { width: 24px; height: 24px; border-radius: var(--r-md); border: 1px solid var(--line); background: var(--bg-3); color: var(--muted); display: inline-grid; place-items: center; padding: 0; }
 .chip-btn:hover { color: var(--fg); }
 .chip-btn svg { width: 14px; height: 14px; }
 .chip-btn.busy-act { width: auto; display: inline-flex; gap: 5px; padding: 0 9px; font-size: var(--fs-ui); color: var(--fg); }
 .chip-btn.busy-act[hidden] { display: none; }
 .toggle { display: flex; gap: 5px; align-items: center; font-size: var(--fs-sm); color: var(--muted); cursor: pointer; user-select: none; white-space: nowrap; }
-.send { width: 28px; height: 28px; border-radius: var(--r-md); border: 0; background: var(--accent); color: var(--accent-fg); display: grid; place-items: center; padding: 0; }
-.send:hover { background: var(--accent-2); }
+.send { width: 28px; height: 28px; border-radius: var(--r-md); border: 0; background: var(--accent-fill); color: var(--accent-fg); display: grid; place-items: center; padding: 0; }
+.send:hover { background: var(--accent-fill-2); }
 .send:disabled { opacity: .45; cursor: default; }
 .send.stop { background: var(--bg-4); color: var(--fg); }
 .send svg { width: 15px; height: 15px; stroke-width: 2.2; }
@@ -563,6 +667,13 @@ a.loc:hover { text-decoration: underline; }
 #paletteList .opt .n { font-weight: 550; }
 #paletteList .opt .dir { color: var(--muted); font: var(--fs-sm) var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #paletteList .opt.on, #paletteList .opt:hover { background: var(--accent-soft); }
+#paletteList .opt .n { flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#paletteList .opt .desc { color: var(--muted); font-size: var(--fs-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#paletteList .opt .dir, #paletteList .opt .desc { flex: 0 100 auto; min-width: 0; } /* (they give way before the title) */
+#paletteList .opt svg, #paletteList .opt .ficon { flex: none; }
+#paletteList .opt kbd { margin-left: auto; flex: none; }
+#paletteList .pal-head { padding: 8px 10px 4px; color: var(--muted); font-size: var(--fs-sm); font-weight: 600; }
+#paletteList .pal-hint { padding: 8px 10px; margin: 0; }
 .dialog { padding: 14px; }
 .dialog-title { font-weight: 650; margin-bottom: 8px; }
 .dialog input { border: 1px solid var(--line-2); border-radius: var(--r-md); font: var(--fs-body) var(--mono); padding: 7px 10px; }
@@ -616,7 +727,10 @@ a.loc:hover { text-decoration: underline; }
 .ctx-menu .mi kbd { margin-left: auto; }
 .ctx-menu .mi svg { width: 14px; height: 14px; color: var(--muted); }
 .ctx-menu .sep { height: 1px; background: var(--line); margin: 4px 6px; }
-.tree .row.picked { outline: 1px solid var(--accent); outline-offset: -1px; }
+/* The picked row (F2's and New File's target): outlined while the tree has focus, a faint fill otherwise. */
+.tree .row.picked:not(.on) { background: var(--bg-3); }
+.tree:focus-within .row.picked { outline: 1px solid var(--accent); outline-offset: -1px; }
+.tree .row.picked:focus-visible { outline-width: 2px; outline-offset: -2px; }
 
 /* ---------- syntax (highlight.js classes) ---------- */
 .hljs-keyword, .hljs-selector-tag, .hljs-built_in, .hljs-meta .hljs-keyword { color: var(--syn-kw); }
@@ -635,15 +749,60 @@ a.loc:hover { text-decoration: underline; }
   body { overflow: auto; }
   .ide, .ide.no-sidebar, .ide.no-chat { grid-template-columns: 48px minmax(0, 1fr); grid-template-rows: 38px 40vh 60vh 70vh 24px; grid-template-areas: "title title" "act side" "center center" "chat chat" "status status"; height: auto; }
   .resizer { display: none; }
-  .workspace-btn { max-width: 40vw; }
+  /* Every title-bar button stays on screen at its size, down to 480px: File and Terminal keep their icons, and the
+     folder's name is what shrinks. The status bar drops its least used items rather than widen the page. */
+  .titlebar { gap: 4px; }
+  .titlebar > button { flex: none; }
+  .titlebar > .workspace-btn { max-width: 40vw; min-width: 0; flex: 0 1 auto; }
+  .menu-btn > span:not([data-icon]) { display: none; }
+  #sbTest, #sbGithub, #sbTokens { display: none; }
+  .statusbar > .sb-item { min-width: 0; overflow: hidden; }
 }
+@media (max-width: 560px) { .brand-name { display: none; } } /* the logo alone, so the folder's name keeps 100px */
+/* Toolbars in a narrow pane keep every control: buttons show icons instead of words (their titles are the tooltips),
+   and the path is what gets shortened. The widths are measured: with words, a markdown file's toolbar needs about 600px
+   and every other editor toolbar under 500px; with icons, the markdown one keeps its Preview/Source words down to about
+   425px; the terminal's toolbar needs about 390px. A wider font (CI's) is allowed for in each. */
+.editor { container: editor / inline-size; }
+.panel { container: panel / inline-size; }
+.ed-bar .seg svg { display: none; }
+@container editor (max-width: 640px) {
+  .ed-bar:has(.seg) .btn > .lbl { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .ed-bar:has(.seg) .btn:has(> .lbl) { padding: 0 7px; }
+  .ed-bar:has(.seg) > .ed-count { display: none; }
+  .ed-bar:has(.seg) .crumbs { min-width: 40px; }
+}
+@container editor (max-width: 520px) {
+  .ed-bar .btn > .lbl, .sp-step > .lbl { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .ed-bar .btn:has(> .lbl) { padding: 0 7px; }
+  .sp-step { padding: 1px 4px; }
+}
+@container editor (max-width: 420px) {
+  .ed-bar { gap: 4px; padding: 0 8px; }
+  .ed-bar > .ed-count { display: none; }
+  .ed-bar .crumbs { min-width: 40px; }
+  .ed-bar .btn:has(> .lbl), .ed-bar .btn.ghost { padding: 0 5px; }
+  .ed-bar .seg button > .lbl { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .ed-bar .seg button { display: inline-grid; place-items: center; padding: 0 6px; }
+  .ed-bar .seg svg { display: block; width: 14px; height: 14px; }
+}
+@container panel (max-width: 420px) {
+  .term-bar .btn > .lbl { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .term-bar .btn:has(> .lbl) { padding: 0 6px; }
+  .term-cwd { display: none; }
+  .term-select { min-width: 0; flex: 0 1 110px; }
+}
+/* The panel's tabs stay one line each, count beside its label; a row too narrow for them scrolls sideways. */
+.panel-tabs { overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+.panel-tabs > button, .ptabs > button { white-space: nowrap; flex: none; }
 .btn.sm { height: 24px; padding: 0 8px; font-size: var(--fs-ui); }
 .btn:disabled, .icon-btn:disabled { opacity: .45; pointer-events: none; }
 .menu-btn .caret svg, #termMore svg { transform: rotate(90deg); }
 .menu-btn .caret svg { width: 12px; height: 12px; opacity: .7; }
 
 .tab.dirty .label::after { content: " ●"; color: var(--fg-2); }
-.code-edit { flex: 1; min-height: 0; width: 100%; border: 0; outline: none; resize: none; margin: 0; padding: 6px 16px 24px; background: var(--bg-2); color: var(--fg); font: var(--fs-ui)/20px var(--mono); tab-size: 4; white-space: pre; overflow: auto; caret-color: var(--accent); }
+/* Edit mode: the host of the editor (editor.js styles what's inside it, from the same tokens) */
+.code-edit { flex: 1; min-height: 0; min-width: 0; display: flex; flex-direction: column; position: relative; background: var(--bg-2); }
 .btn.primary.danger, #dialogOk.danger { background: var(--err); border-color: var(--err); color: #fff; }
 /* Toasts stack above the status bar, centred on the editor rather than the window, so they don't cover the chat's message box. */
 .toasts { position: fixed; bottom: 36px; left: var(--toast-x, 50%); transform: translateX(-50%); z-index: 60; display: flex; flex-direction: column; align-items: center; gap: 8px; pointer-events: none; width: max-content; max-width: min(560px, calc(100vw - 32px)); }
@@ -656,8 +815,9 @@ a.loc:hover { text-decoration: underline; }
 .row.steer .incl.auto { color: var(--syn-kw); border-color: color-mix(in srgb, var(--syn-kw) 40%, transparent); }
 .steer-chip { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); }
 .msg.user { position: relative; }
-.msg-actions { position: absolute; top: -10px; right: 8px; display: none; gap: 2px; background: var(--bg-2); border: 1px solid var(--line-2); border-radius: var(--r-md); padding: 1px; box-shadow: var(--shadow); white-space: normal; }
-.msg.user[data-mid]:hover .msg-actions { display: flex; }
+/* Always there, so Tab reaches its buttons; seen (and clickable) on hover or while one has focus. */
+.msg-actions { position: absolute; top: -10px; right: 8px; display: flex; opacity: 0; pointer-events: none; gap: 2px; background: var(--bg-2); border: 1px solid var(--line-2); border-radius: var(--r-md); padding: 1px; box-shadow: var(--shadow); white-space: normal; }
+.msg.user[data-mid]:is(:hover, :focus-within) .msg-actions { opacity: 1; pointer-events: auto; }
 .msg.user.editing .msg-actions { display: none !important; }
 .msg-actions button { border: 0; background: transparent; color: var(--muted); width: 24px; height: 22px; border-radius: var(--r-sm); display: grid; place-items: center; cursor: pointer; }
 .msg-actions button:hover { background: var(--bg-4); color: var(--fg); }
@@ -726,6 +886,14 @@ details.card.prop[open] > summary { border-bottom: 1px solid var(--line); }
 .rv-reason { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .rv-ask { display: flex; gap: 6px; padding: 8px 10px; border-top: 1px solid var(--line); align-items: flex-end; }
 .rv-ask textarea { flex: 1; resize: vertical; font: inherit; }
+/* In a narrow editor the change list goes above the diff (side by side it would leave the diff under 360px, less than
+   its header's path and buttons need), and takes at most 30% of the height: the diff gets the larger share even with
+   the bottom panel open, after its header and the ask box. */
+@container editor (max-width: 640px) {
+  .review { display: flex; flex-direction: column; }
+  .rv-list { flex: 0 1 auto; max-height: 30%; border-right: 0; border-bottom: 1px solid var(--line); }
+  .rv-main { flex: 1; }
+}
 .allow-chip { display: inline-flex; align-items: center; gap: 2px; border: 1px solid var(--line-2); border-radius: var(--r-md); padding: 0 0 0 6px; margin: 2px 4px 2px 0; }
 .allow-chip .icon-btn { width: 20px; height: 20px; }
 /* specs */
@@ -739,7 +907,7 @@ details.card.prop[open] > summary { border-bottom: 1px solid var(--line); }
 .sp-step .n { display: inline-grid; place-items: center; width: 15px; height: 15px; border-radius: 50%; background: var(--bg-4); font-size: var(--fs-xs); }
 .sp-step svg { width: 13px; height: 13px; color: var(--ok); }
 .sp-step.current { color: var(--fg); border-color: var(--accent); }
-.sp-step.current .n { background: var(--accent); color: var(--accent-fg); }
+.sp-step.current .n { background: var(--accent-fill); color: var(--accent-fg); }
 .sp-step.on { background: var(--accent-soft); }
 .sp-step:disabled { opacity: .5; cursor: default; }
 .sp-sep { color: var(--faint); }

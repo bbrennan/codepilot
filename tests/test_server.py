@@ -95,12 +95,67 @@ def test_open_folder_grep_and_cancel(client_and_llm, repo):
     assert r["session"]["repo"] == str(repo.resolve())
     assert client.patch(f"/api/sessions/{sess['id']}", json={"repo": "/nope/nope"}, headers=H).status_code == 400
     hits = client.get(f"/api/sessions/{sess['id']}/grep", params={"q": "return a - b"}).json()["results"]
-    assert hits == [{"path": "agent/core.py", "line": 2, "text": "    return a - b"}]
-    assert client.get(f"/api/sessions/{sess['id']}/grep", params={"q": "add(("}).status_code == 200  # bad regex ok
+    assert hits == [{"path": "agent/core.py", "line": 2, "text": "    return a - b", "spans": [[4, 16]]}]
     assert client.post(f"/api/sessions/{sess['id']}/cancel", headers=H).json() == {"ok": True, "queued": []}
     listed = client.get("/api/sessions").json()
     assert listed[0]["busy"] is False
     assert client.get("/static/app.js").status_code == 200
+
+
+def _grep(client, sid, q, **params):
+    return client.get(f"/api/sessions/{sid}/grep", params={"q": q, **params})
+
+
+def test_grep_is_literal_and_ignores_case_unless_a_switch_says_otherwise(client_and_llm, repo):
+    """Spec search-replace 1.1, 1.3."""
+    client, _ = client_and_llm
+    sid = client.post("/api/sessions", json={"repo": str(repo)}, headers=H).json()["id"]
+    (repo / "x.txt").write_text("axb\nA.B\na.b\nfoo(1)\nadded add\n")
+    lines = lambda r: [(h["line"], [h["text"][s:e] for s, e in h["spans"]]) for h in r.json()["results"]  # noqa: E731
+                       if h["path"] == "x.txt"]
+    assert lines(_grep(client, sid, "a.b")) == [(2, ["A.B"]), (3, ["a.b"])]
+    assert lines(_grep(client, sid, "a.b", case="1")) == [(3, ["a.b"])]
+    assert lines(_grep(client, sid, "a.b", regex="1")) == [(1, ["axb"]), (2, ["A.B"]), (3, ["a.b"])]
+    assert lines(_grep(client, sid, "foo(")) == [(4, ["foo("])]
+    assert lines(_grep(client, sid, "add", word="1")) == [(5, ["add"])]
+
+
+def test_grep_answers_a_bad_expression_with_a_400_and_its_message(client_and_llm, repo):
+    """Spec search-replace 1.2."""
+    client, _ = client_and_llm
+    sid = client.post("/api/sessions", json={"repo": str(repo)}, headers=H).json()["id"]
+    r = _grep(client, sid, "add((", regex="1")
+    assert r.status_code == 400 and "missing )" in r.json()["error"]
+    assert _grep(client, sid, "add((").status_code == 200  # the same text, literally
+
+
+def test_grep_says_when_an_expression_can_only_match_empty_text(client_and_llm, repo):
+    client, _ = client_and_llm
+    sid = client.post("/api/sessions", json={"repo": str(repo)}, headers=H).json()["id"]
+    r = _grep(client, sid, "^", regex="1").json()
+    assert r["results"] == [] and r["matches_empty"] is True
+    assert _grep(client, sid, "return").json()["matches_empty"] is False
+
+
+def test_grep_doesnt_use_ripgrep_even_when_it_is_installed(client_and_llm, repo, monkeypatch):
+    """One matcher for the view and for replace: ripgrep's skipped hidden files, its regex dialect and its 300-column
+    cut-off would make the two disagree. The model's search_code still uses it."""
+    from codepilot import tools
+
+    client, _ = client_and_llm
+    sid = client.post("/api/sessions", json={"repo": str(repo)}, headers=H).json()["id"]
+    monkeypatch.setattr(tools, "_rg_search", lambda *a, **k: pytest.fail("the Search view ran ripgrep"))
+    (repo / ".github").mkdir()
+    (repo / ".github" / "ci.yml").write_text("run: make check\n")
+    assert [h["path"] for h in _grep(client, sid, "make check").json()["results"]] == [".github/ci.yml"]
+
+
+def test_grep_says_when_the_list_stops(client_and_llm, repo):
+    client, _ = client_and_llm
+    sid = client.post("/api/sessions", json={"repo": str(repo)}, headers=H).json()["id"]
+    (repo / "many.txt").write_text("needle\n" * 301)
+    r = _grep(client, sid, "needle").json()
+    assert len(r["results"]) == 300 and r["truncated"] is True
 
 
 def test_session_without_workspace(client_and_llm):
@@ -189,6 +244,282 @@ def test_git_branch_before_the_first_commit(client_and_llm, repo):
     sess = client.post("/api/sessions", json={"repo": str(repo)}, headers=H).json()
     g = client.get(f"/api/sessions/{sess['id']}/git").json()
     assert g["git"] and g["branch"] and "fatal" not in g["branch"]  # fresh `git init`, no commits yet
+
+
+def test_the_main_folders_changes_are_listed_by_their_real_names_and_kinds(cfg, store, git_repo):
+    """Spec git-changes 2.2: from `gitwork.status`, not `git status --short` (which quotes and mangles names)."""
+    import subprocess
+    (git_repo / "notes with spaces.txt").write_text("a\n")
+    (git_repo / "Makefile").unlink()
+    subprocess.run(["git", "-C", str(git_repo), "mv", "agent/core.py", "agent/café.py"], check=True)
+    client = TestClient(create_app(replace(cfg, terminal=False), store, Agent(cfg, store, llm=FakeLLM([]))))
+    sid = client.post("/api/sessions", json={"repo": str(git_repo)}, headers=H).json()["id"]
+    g = client.get(f"/api/sessions/{sid}/git").json()
+    assert {(f["path"], f["kind"]) for f in g["files"]} == {
+        ("notes with spaces.txt", "untracked"), ("Makefile", "deleted"), ("agent/café.py", "renamed")}
+    assert g["total"] == 3 and g["dirs"] == ["agent"] and g["branch"] == "main"
+    assert [f.get("from") for f in g["files"] if f["kind"] == "renamed"] == ["agent/core.py"]
+
+
+def test_the_disk_check_reports_each_repositorys_git_stamp(cfg, store, git_repo, tmp_path):
+    """Spec git-changes 1.3: a commit in the terminal changes no working file, so the poll watches git's own state."""
+    import subprocess
+
+    from gitrepos import make_git_repo
+    other = tmp_path / "other"
+    other.mkdir()
+    (other / "a.txt").write_text("a\n")
+    make_git_repo(other)
+    client = TestClient(create_app(replace(cfg, terminal=False), store, Agent(cfg, store, llm=FakeLLM([]))))
+    sid = client.post("/api/sessions", json={"repo": str(git_repo)}, headers=H).json()["id"]
+    store.update_session(sid, folders=[str(other.resolve())])
+    ask = {"dirs": [], "files": [], "git": [".", str(other.resolve()), str(tmp_path)]}
+    first = client.post(f"/api/sessions/{sid}/stat", json=ask, headers=H).json()["git"]
+    assert first["."] and first[str(other.resolve())] and first[str(tmp_path)] is None  # (not one of its folders)
+    (git_repo / "Makefile").write_text("changed\n")
+    subprocess.run(["git", "-C", str(git_repo), "commit", "-qam", "in the terminal"], check=True)
+    now = client.post(f"/api/sessions/{sid}/stat", json=ask, headers=H).json()["git"]
+    assert now["."] != first["."] and now[str(other.resolve())] == first[str(other.resolve())]
+
+
+# -- git-changes task 2: Commit ----------------------------------------------------------------------------------------
+
+
+def _git_client(cfg, store, llm=None):
+    return TestClient(create_app(replace(cfg, terminal=False), store, Agent(cfg, store, llm=llm or FakeLLM([]))))
+
+
+def _git_out(repo, *args):
+    import subprocess
+    return subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True, text=True).stdout
+
+
+def test_commit_commits_the_ticked_files_of_the_main_folder(cfg, store, git_repo):
+    client = _git_client(cfg, store)
+    sid = client.post("/api/sessions", json={"repo": str(git_repo)}, headers=H).json()["id"]
+    (git_repo / "Makefile").write_text("changed\n")
+    (git_repo / "new.py").write_text("x\n")
+    r = client.post(f"/api/sessions/{sid}/git/commit", json={"message": "Ship it", "paths": ["new.py"]}, headers=H)
+    assert r.status_code == 200 and r.json()["subject"] == "Ship it"
+    assert r.json()["hash"] == _git_out(git_repo, "rev-parse", "--short", "HEAD").strip()
+    assert _git_out(git_repo, "show", "--name-only", "--format=", "HEAD").split() == ["new.py"]
+
+
+def test_commit_in_an_added_folder_commits_to_its_own_repository(cfg, store, git_repo, tmp_path):
+    from gitrepos import make_git_repo
+    other = tmp_path / "other"
+    other.mkdir()
+    (other / "a.txt").write_text("a\n")
+    make_git_repo(other)
+    client = _git_client(cfg, store)
+    sid = client.post("/api/sessions", json={"repo": str(git_repo)}, headers=H).json()["id"]
+    store.update_session(sid, folders=[str(other.resolve())])
+    (other / "a.txt").write_text("changed\n")
+    (git_repo / "Makefile").write_text("changed too\n")
+    main_head = _git_out(git_repo, "rev-parse", "HEAD")
+    r = client.post(f"/api/sessions/{sid}/git/commit", headers=H,
+                    json={"folder": str(other.resolve()), "message": "theirs", "paths": ["a.txt"]})
+    assert r.status_code == 200 and _git_out(other, "log", "-1", "--format=%s") == "theirs\n"
+    assert _git_out(git_repo, "rev-parse", "HEAD") == main_head
+
+
+def test_commit_refuses_a_folder_that_isnt_the_sessions(cfg, store, git_repo, tmp_path):
+    from gitrepos import make_git_repo
+    stranger = tmp_path / "stranger"
+    stranger.mkdir()
+    (stranger / "a.txt").write_text("a\n")
+    make_git_repo(stranger)
+    (stranger / "a.txt").write_text("changed\n")
+    client = _git_client(cfg, store)
+    sid = client.post("/api/sessions", json={"repo": str(git_repo)}, headers=H).json()["id"]
+    for folder in (str(stranger), str(git_repo / "agent"), "../stranger"):
+        r = client.post(f"/api/sessions/{sid}/git/commit", headers=H,
+                        json={"folder": folder, "message": "x", "paths": ["a.txt"]})
+        assert r.status_code == 400 and "folder" in r.json()["error"], folder
+    assert "a.txt" in _git_out(stranger, "status", "--porcelain")
+
+
+def test_commit_shows_gits_own_refusal_as_a_409(cfg, store, git_repo):
+    hook = git_repo / ".git" / "hooks" / "pre-commit"
+    hook.write_text("#!/bin/sh\necho 'tests failed: 2' >&2\nexit 1\n")
+    hook.chmod(0o755)
+    client = _git_client(cfg, store)
+    sid = client.post("/api/sessions", json={"repo": str(git_repo)}, headers=H).json()["id"]
+    (git_repo / "Makefile").write_text("changed\n")
+    r = client.post(f"/api/sessions/{sid}/git/commit", json={"message": "x", "paths": ["Makefile"]}, headers=H)
+    assert r.status_code == 409 and "tests failed: 2" in r.json()["error"]
+    r = client.post(f"/api/sessions/{sid}/git/commit", json={"message": "x", "paths": ["nope.py"]}, headers=H)
+    assert r.status_code == 409 and "nope.py" in r.json()["error"]
+
+
+def test_commit_needs_the_apps_own_header(cfg, store, git_repo):
+    client = _git_client(cfg, store)
+    sid = client.post("/api/sessions", json={"repo": str(git_repo)}, headers=H).json()["id"]
+    (git_repo / "Makefile").write_text("changed\n")
+    r = client.post(f"/api/sessions/{sid}/git/commit", json={"message": "x", "paths": ["Makefile"]})
+    assert r.status_code == 403 and "Makefile" in _git_out(git_repo, "status", "--porcelain")
+
+
+def test_commit_is_refused_while_any_session_on_that_repository_is_working(cfg, store, git_repo):
+    """3.2: the agent may be between two writes of one change, in this session or another one on the same folder."""
+    import threading
+
+    gate = threading.Event()
+
+    class SlowLLM(FakeLLM):
+        def stream(self, *args, **kwargs):
+            gate.wait(10)
+            yield from super().stream(*args, **kwargs)
+
+    client = _git_client(cfg, store, SlowLLM([[{"text": "done"}]]))
+    working = client.post("/api/sessions", json={"repo": str(git_repo)}, headers=H).json()["id"]
+    other = client.post("/api/sessions", json={"repo": str(git_repo)}, headers=H).json()["id"]
+    elsewhere = client.post("/api/sessions", json={"repo": str(git_repo.parent)}, headers=H).json()["id"]
+    (git_repo / "Makefile").write_text("changed\n")
+    reader = threading.Thread(target=lambda: client.post(f"/api/sessions/{working}/chat", json={"message": "go"},
+                                                         headers=H), daemon=True)
+    reader.start()
+    try:
+        for _ in range(100):
+            if client.get(f"/api/sessions/{working}").json().get("busy"):
+                break
+            threading.Event().wait(0.05)
+        body = {"message": "x", "paths": ["Makefile"]}
+        for sid in (working, other):
+            r = client.post(f"/api/sessions/{sid}/git/commit", json=body, headers=H)
+            assert r.status_code == 409 and "working" in r.json()["error"], sid
+        store.update_session(elsewhere, folders=[str(git_repo)])  # (the repository as an added folder)
+        r = client.post(f"/api/sessions/{elsewhere}/git/commit", headers=H,
+                        json={**body, "folder": str(git_repo.resolve())})
+        assert r.status_code == 409
+    finally:
+        gate.set()
+        reader.join(10)
+    r = client.post(f"/api/sessions/{other}/git/commit", json={"message": "x", "paths": ["Makefile"]}, headers=H)
+    assert r.status_code == 200
+
+
+def test_commit_is_refused_while_a_turn_on_that_repository_waits_for_approval(cfg, store, git_repo):
+    """A turn paused for an approval hasn't finished: the agent may be between two writes of one change."""
+    client = _git_client(cfg, store)
+    paused = client.post("/api/sessions", json={"repo": str(git_repo)}, headers=H).json()["id"]
+    other = client.post("/api/sessions", json={"repo": str(git_repo)}, headers=H).json()["id"]
+    (git_repo / "Makefile").write_text("changed\n")
+    assert client.get(f"/api/sessions/{other}/git").json()["working"] is False
+    store.update_session(paused, pending={"awaiting": ["t1"]})
+    assert client.get(f"/api/sessions/{other}/git").json()["working"] is True  # (the page says why up front)
+    r = client.post(f"/api/sessions/{other}/git/commit", json={"message": "x", "paths": ["Makefile"]}, headers=H)
+    assert r.status_code == 409 and "working" in r.json()["error"]
+    store.update_session(paused, pending=None)
+    r = client.post(f"/api/sessions/{other}/git/commit", json={"message": "x", "paths": ["Makefile"]}, headers=H)
+    assert r.status_code == 200
+
+
+def test_commit_refuses_a_blank_message_and_nothing_ticked(cfg, store, git_repo):
+    client = _git_client(cfg, store)
+    sid = client.post("/api/sessions", json={"repo": str(git_repo)}, headers=H).json()["id"]
+    (git_repo / "Makefile").write_text("changed\n")
+    for body in ({"message": "  ", "paths": ["Makefile"]}, {"message": "x", "paths": []}, {"message": "x"},
+                 {"message": 5, "paths": ["Makefile"]}, {"message": "x", "paths": "Makefile"}):
+        r = client.post(f"/api/sessions/{sid}/git/commit", json=body, headers=H)
+        assert r.status_code in (400, 409), body
+    assert "Makefile" in _git_out(git_repo, "status", "--porcelain")
+
+
+# -- git-changes task 3: Discard ---------------------------------------------------------------------------------------
+
+
+def test_discard_puts_a_file_back_and_undo_puts_your_changes_back(cfg, store, git_repo):
+    client = _git_client(cfg, store)
+    sid = client.post("/api/sessions", json={"repo": str(git_repo)}, headers=H).json()["id"]
+    core = git_repo / "agent" / "core.py"
+    core.write_text("mine\n")
+    r = client.post(f"/api/sessions/{sid}/git/discard", json={"path": "agent/core.py"}, headers=H)
+    assert r.status_code == 200 and r.json()["gone"] is False and r.json()["trash_id"]
+    assert core.read_text() == "def add(a, b):\n    return a - b\n"
+    assert (cfg.home / "trash" / r.json()["trash_id"] / "item").read_text() == "mine\n"  # (codepilot's own trash)
+    back = client.post(f"/api/sessions/{sid}/fs", json={"op": "restore", "trash_id": r.json()["trash_id"]}, headers=H)
+    assert back.status_code == 200 and back.json()["path"] == "agent/core.py" and core.read_text() == "mine\n"
+
+
+def test_undo_of_a_discard_is_refused_once_the_file_changed(cfg, store, git_repo):
+    client = _git_client(cfg, store)
+    sid = client.post("/api/sessions", json={"repo": str(git_repo)}, headers=H).json()["id"]
+    (git_repo / "new.py").write_text("mine\n")
+    trash_id = client.post(f"/api/sessions/{sid}/git/discard", json={"path": "new.py"}, headers=H).json()["trash_id"]
+    (git_repo / "new.py").write_text("made again since\n")
+    r = client.post(f"/api/sessions/{sid}/fs", json={"op": "restore", "trash_id": trash_id}, headers=H)
+    assert r.status_code == 409 and "changed since" in r.json()["error"]
+    assert (git_repo / "new.py").read_text() == "made again since\n"
+
+
+def test_discard_in_an_added_folder_and_its_undo(cfg, store, git_repo, tmp_path):
+    from gitrepos import make_git_repo
+    other = tmp_path / "other"
+    other.mkdir()
+    (other / "a.txt").write_text("a\n")
+    make_git_repo(other)
+    client = _git_client(cfg, store)
+    sid = client.post("/api/sessions", json={"repo": str(git_repo)}, headers=H).json()["id"]
+    store.update_session(sid, folders=[str(other.resolve())])
+    (other / "a.txt").write_text("mine\n")
+    r = client.post(f"/api/sessions/{sid}/git/discard", headers=H, json={"folder": str(other.resolve()), "path": "a.txt"})
+    assert r.status_code == 200 and (other / "a.txt").read_text() == "a\n"
+    back = client.post(f"/api/sessions/{sid}/fs", json={"op": "restore", "trash_id": r.json()["trash_id"]}, headers=H)
+    assert back.status_code == 200 and (other / "a.txt").read_text() == "mine\n"
+    assert back.json()["path"] == str(other.resolve() / "a.txt")  # (as the tree names it)
+
+
+def test_undo_of_a_discard_is_refused_in_another_workspace(cfg, store, git_repo, tmp_path):
+    from gitrepos import make_git_repo
+    other = tmp_path / "other"
+    other.mkdir()
+    (other / "a.txt").write_text("a\n")
+    make_git_repo(other)
+    client = _git_client(cfg, store)
+    here = client.post("/api/sessions", json={"repo": str(git_repo)}, headers=H).json()["id"]
+    there = client.post("/api/sessions", json={"repo": str(other)}, headers=H).json()["id"]
+    (git_repo / "Makefile").write_text("mine\n")
+    trash_id = client.post(f"/api/sessions/{here}/git/discard", json={"path": "Makefile"}, headers=H).json()["trash_id"]
+    r = client.post(f"/api/sessions/{there}/fs", json={"op": "restore", "trash_id": trash_id}, headers=H)
+    assert r.status_code == 409 and (cfg.home / "trash" / trash_id).exists()
+
+
+def test_discard_refuses_what_commit_refuses(cfg, store, git_repo, tmp_path):
+    client = _git_client(cfg, store)
+    sid = client.post("/api/sessions", json={"repo": str(git_repo)}, headers=H).json()["id"]
+    (git_repo / "Makefile").write_text("mine\n")
+    r = client.post(f"/api/sessions/{sid}/git/discard", json={"path": "agent/core.py"}, headers=H)
+    assert r.status_code == 409 and "no changes" in r.json()["error"]  # (not in git's list)
+    for body in ({"path": ""}, {"path": 5}, {}):
+        assert client.post(f"/api/sessions/{sid}/git/discard", json=body, headers=H).status_code in (400, 409), body
+    r = client.post(f"/api/sessions/{sid}/git/discard", json={"folder": str(tmp_path), "path": "Makefile"}, headers=H)
+    assert r.status_code == 400
+    assert client.post(f"/api/sessions/{sid}/git/discard", json={"path": "Makefile"}).status_code == 403
+    store.update_session(sid, pending={"awaiting": ["t1"]})  # (a turn waiting for approval)
+    assert client.post(f"/api/sessions/{sid}/git/discard", json={"path": "Makefile"}, headers=H).status_code == 409
+    assert (git_repo / "Makefile").read_text() == "mine\n"
+
+
+def test_discard_never_moves_anything_through_a_folder_that_leads_outside(cfg, store, git_repo, tmp_path, monkeypatch):
+    """The kept copy goes through the file operations' own path check, a second line behind git's list: git never
+    lists a path through a link, so here it's made to, and the check alone refuses it."""
+    from codepilot import gitwork
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "secret.txt").write_text("not yours\n")
+    (git_repo / "data").symlink_to(outside)
+    client = _git_client(cfg, store)
+    sid = client.post("/api/sessions", json={"repo": str(git_repo)}, headers=H).json()["id"]
+    real = gitwork.changes
+    monkeypatch.setattr(gitwork, "changes", lambda repo, run=None: [
+        {"path": "data/secret.txt", "code": "M", "kind": "modified"}])
+    r = client.post(f"/api/sessions/{sid}/git/discard", json={"path": "data/secret.txt"}, headers=H)
+    assert r.status_code == 409 and (outside / "secret.txt").read_text() == "not yours\n"
+    assert not list((cfg.home / "trash").glob("*/item")) if (cfg.home / "trash").exists() else True
+    monkeypatch.setattr(gitwork, "changes", real)
+    r = client.post(f"/api/sessions/{sid}/git/discard", json={"path": "data"}, headers=H)  # the link itself: untracked
+    assert r.status_code == 200 and not (git_repo / "data").is_symlink() and (outside / "secret.txt").exists()
 
 
 def test_a_turn_keeps_running_when_the_page_goes_away_and_can_be_followed(cfg, store, repo):
@@ -613,6 +944,7 @@ def test_an_added_folders_changes_are_listed_by_their_real_names(client_and_llm,
     (api / "my file é.py").write_text("y = 2\n")
     [other] = client.get(f"/api/sessions/{sid}/git").json()["folders"]
     assert {(f["path"], f["code"]) for f in other["files"]} >= {("new.py", "R"), ("my file é.py", "??")}
+    assert {(f["path"], f["kind"]) for f in other["files"]} >= {("new.py", "renamed"), ("my file é.py", "untracked")}
 
 
 def test_a_refused_make_main_leaves_the_changes_alone(client_and_llm, store, repo, tmp_path):
@@ -740,3 +1072,131 @@ def test_an_empty_main_folder_is_refused_rather_than_meaning_the_servers_own_fol
         r = client.patch(f"/api/sessions/{sid}", json=body, headers=H)
         assert r.status_code == 400, body
     assert store.get_session(sid).repo == str(repo.resolve())
+
+
+def test_opening_a_binary_file_says_so_and_sends_no_text(cfg, store, repo):
+    (repo / "assets").mkdir()
+    (repo / "assets" / "data.bin").write_bytes(bytes(range(256)) * 4)
+    (repo / "latin1.txt").write_bytes("café crème\n".encode("latin-1"))
+    client = TestClient(create_app(cfg, store, Agent(cfg, store, llm=FakeLLM([]))))
+    sid = client.post("/api/sessions", json={"repo": str(repo)}, headers=H).json()["id"]
+    get = lambda p: client.get(f"/api/sessions/{sid}/files", params={"path": p}).json()  # noqa: E731
+
+    binary = get("assets/data.bin")
+    assert binary["binary"] is True and binary["size"] == 1024 and binary["path"] == "assets/data.bin"
+    assert "content" not in binary and binary["mtime"]
+    latin1 = get("latin1.txt")  # shown as now, with a reason it can't be edited here
+    assert latin1["encoding"] == "not-utf8" and latin1["content"].startswith("caf") and "binary" not in latin1
+    text = get("agent/core.py")
+    assert "binary" not in text and "encoding" not in text and text["content"].startswith("def add")
+
+
+# -- spec search-replace: Preview replace ----------------------------------------------------------------------------
+
+
+def _replace(client, sid, q, with_, **kw):
+    return client.post(f"/api/sessions/{sid}/replace", json={"q": q, "with": with_, **kw}, headers=H)
+
+
+@pytest.fixture
+def replacing(cfg, store, repo):
+    client = TestClient(create_app(cfg, store, Agent(cfg, store, llm=FakeLLM([]))))
+    sid = client.post("/api/sessions", json={"repo": str(repo)}, headers=H).json()["id"]
+    return client, sid
+
+
+def test_preview_replace_makes_your_changes_to_review_and_writes_nothing(replacing, repo, store):
+    client, sid = replacing
+    original = (repo / "tests" / "test_core.py").read_text()
+    d = _replace(client, sid, "add", "plus").json()
+    assert [(p["path"], p["source"], p["status"], p["reason"]) for p in d["proposals"]] == [
+        ("agent/core.py", "user", "pending", 'Replace "add" with "plus"'),
+        ("tests/test_core.py", "user", "pending", 'Replace "add" with "plus"')]
+    assert "-from agent.core import add\n+from agent.core import plus" in d["proposals"][1]["diff"]
+    assert (d["files"], d["matches"], d["skipped"], d["superseded"]) == (2, 4, [], [])
+    assert (repo / "tests" / "test_core.py").read_text() == original
+    # It isn't something codepilot left for review: a reload's review batch leaves it out.
+    assert client.get(f"/api/sessions/{sid}").json()["review_batch"] == []
+    again = _replace(client, sid, "add", "sum").json()
+    assert sorted(p["id"] for p in again["superseded"]) == [p["id"] for p in d["proposals"]]
+    assert {p["status"] for p in again["superseded"]} == {"superseded"}
+
+
+def test_preview_replace_uses_the_switches_filter_and_unsaved_files(replacing, repo):
+    client, sid = replacing
+    d = _replace(client, sid, "ADD", "plus", case=True).json()
+    assert d["proposals"] == [] and d["files"] == 0
+    d = _replace(client, sid, "add", "plus", glob="*.py", unsaved=["agent/core.py"]).json()
+    assert [p["path"] for p in d["proposals"]] == ["tests/test_core.py"]
+    assert d["skipped"] == [{"path": "agent/core.py", "why": "has unsaved edits in the editor"}]
+    d = _replace(client, sid, r"def (\w+)", "def new_$1", regex=True, word=True).json()
+    assert "+def new_add(a, b):" in d["proposals"][0]["diff"]
+
+
+@pytest.mark.parametrize("auto", ["session", "everywhere"])
+def test_preview_replace_never_writes_even_with_auto_apply(cfg, store, repo, auto):
+    if auto == "everywhere":
+        cfg = replace(cfg, auto_apply_edits=True)
+    client = TestClient(create_app(cfg, store, Agent(cfg, store, llm=FakeLLM([]))))
+    sid = client.post("/api/sessions", json={"repo": str(repo)}, headers=H).json()["id"]
+    if auto == "session":
+        assert client.patch(f"/api/sessions/{sid}", json={"auto_apply": True}, headers=H).json()["auto_apply"]
+    d = _replace(client, sid, "add", "plus").json()
+    assert {p["status"] for p in d["proposals"]} == {"pending"}
+    assert "add" in (repo / "agent" / "core.py").read_text()
+
+
+def test_preview_replace_refuses_what_it_cant_do_with_a_400_and_why(replacing, repo):
+    client, sid = replacing
+    for kw, says in [(dict(q="add((", with_="x", regex=True), "Not a valid regular expression"),
+                     (dict(q="(a)dd", with_="$3", regex=True), "There's no $3"),
+                     (dict(q="", with_="x"), "Type something"),
+                     (dict(q="add", with_=5), "with"),
+                     (dict(q="add", with_="x", unsaved="agent/core.py"), "unsaved"),
+                     (dict(q="add", with_="x", glob=["*"]), "glob"),
+                     (dict(q="add", with_="x", regex="yes"), "regex")]:
+        q, w = kw.pop("q"), kw.pop("with_")
+        r = _replace(client, sid, q, w, **kw)
+        assert r.status_code == 400 and says in r.json()["error"], (kw, r.text)
+    for n in range(201):
+        (repo / f"f{n:03}.txt").write_text("needle\n")
+    r = _replace(client, sid, "needle", "pin")
+    assert r.status_code == 400 and "more than 200 files" in r.json()["error"]
+    assert not client.get(f"/api/sessions/{sid}").json()["proposals"]  # nothing made
+
+
+def test_preview_replace_has_the_checks_of_the_other_endpoints_that_write(replacing, repo):
+    client, sid = replacing
+    url = f"/api/sessions/{sid}/replace"
+    assert client.post(url, json={"q": "add", "with": "x"}).status_code == 403  # no X-Codepilot header
+    assert client.post(url, content=b"{not json", headers={**H, "content-type": "application/json"}).status_code == 400
+    assert client.post(url, json=["add"], headers=H).status_code == 400
+    assert client.post("/api/sessions/nope/replace", json={"q": "add", "with": "x"}, headers=H).status_code == 404
+    empty = client.post("/api/sessions", json={}, headers=H).json()["id"]
+    assert client.post(f"/api/sessions/{empty}/replace", json={"q": "a", "with": "x"}, headers=H).status_code == 409
+    assert client.post(url, json={"q": "add", "with": "x"}, headers={**H, "Host": "evil.example"}).status_code == 400
+
+
+def test_your_replacement_applies_and_undoes_in_an_added_folder(replacing, repo, tmp_path):
+    client, sid = replacing
+    other = tmp_path / "other"
+    other.mkdir()
+    (other / "b.py").write_text("add = 1\n")
+    assert client.patch(f"/api/sessions/{sid}", json={"folders": [str(other)]}, headers=H).status_code == 200
+    [p] = _replace(client, sid, "add", "plus", glob="b.py").json()["proposals"]
+    assert p["path"] == str(other.resolve() / "b.py")
+    assert client.post(f"/api/proposals/{p['id']}/apply", headers=H).json()["status"] == "applied"
+    assert (other / "b.py").read_text() == "plus = 1\n"
+    assert client.post(f"/api/proposals/{p['id']}/revert", headers=H).json()["status"] == "reverted"
+    assert (other / "b.py").read_text() == "add = 1\n"
+
+
+def test_your_replacement_out_of_date_says_preview_it_again(replacing, repo):
+    client, sid = replacing
+    [p] = _replace(client, sid, "add", "plus", glob="agent/*").json()["proposals"]
+    (repo / "agent" / "core.py").write_text("def add(a, b):\n    return a + b\n")  # changed since the preview
+    r = client.post(f"/api/proposals/{p['id']}/apply", headers=H)
+    assert r.status_code == 409 and r.json()["error"] == \
+        "agent/core.py changed since your preview, so this replacement can't be applied: preview it again."
+    [now] = [q for q in client.get(f"/api/sessions/{sid}").json()["proposals"] if q["id"] == p["id"]]
+    assert now["status"] == "outdated"

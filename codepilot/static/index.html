@@ -22,34 +22,34 @@
 <div class="ide" id="ide">
   <!-- Title bar -->
   <header class="titlebar">
-    <div class="brand"><span class="logo" data-icon="logo"></span>codepilot</div>
-    <button class="workspace-btn" id="workspaceBtn" title="This session's folders"><span data-icon="folder"></span><span id="workspaceName">No folder</span></button>
+    <div class="brand"><span class="logo" data-icon="logo"></span><span class="brand-name">codepilot</span></div>
+    <button class="workspace-btn" id="workspaceBtn" title="This session's folders" aria-haspopup="menu" aria-expanded="false"><span data-icon="folder"></span><span id="workspaceName">No folder</span></button>
     <button class="palette-btn" id="paletteBtn" title="Go to file (⌘P)"><span data-icon="search"></span><span>Search files</span><kbd>⌘P</kbd></button>
-    <button class="menu-btn" id="fileMenuBtn" title="New file or folder, open, save"><span data-icon="file"></span><span>File</span><span data-icon="chevron" class="caret"></span></button>
-    <button class="menu-btn" id="terminalMenuBtn" title="Terminals: new, switch, rename, kill"><span data-icon="terminal"></span><span>Terminal</span><span data-icon="chevron" class="caret"></span></button>
+    <button class="menu-btn" id="fileMenuBtn" title="New file or folder, open, save" aria-haspopup="menu" aria-expanded="false"><span data-icon="file"></span><span>File</span><span data-icon="chevron" class="caret"></span></button>
+    <button class="menu-btn" id="terminalMenuBtn" title="Terminals: new, switch, rename, kill" aria-haspopup="menu" aria-expanded="false"><span data-icon="terminal"></span><span>Terminal</span><span data-icon="chevron" class="caret"></span></button>
     <div class="spacer"></div>
     <button class="icon-btn" id="toggleSidebar" title="Toggle sidebar (⌘B)" data-icon="sidebar"></button>
     <button class="icon-btn" id="togglePanel" title="Toggle panel (⌘J)" data-icon="panel"></button>
     <button class="icon-btn" id="toggleChat" title="Toggle chat (⌘L)" data-icon="chat"></button>
     <button class="icon-btn" id="themeBtn" title="Toggle theme" data-icon="theme"></button>
-    <button class="icon-btn" id="helpBtn" title="Help and problem reports" data-icon="help"></button>
+    <button class="icon-btn" id="helpBtn" title="Help and problem reports" aria-haspopup="menu" aria-expanded="false" data-icon="help"></button>
   </header>
 
   <!-- Activity bar -->
-  <nav class="activitybar" id="activitybar">
+  <nav class="activitybar" id="activitybar" aria-label="Views">
     <button data-view="sessions" title="Sessions" data-icon="history"></button>
     <button data-view="explorer" title="Explorer" data-icon="files"></button>
-    <button data-view="progress" title="Progress: the plan or spec run under way" aria-label="Progress" data-icon="progress"><span class="badge" id="progressBadge" hidden></span></button>
+    <button data-view="progress" title="Progress: the plan or spec run under way" aria-label="Progress" data-icon="progress"><span class="badge" id="progressBadge" aria-hidden="true" hidden></span></button>
     <button data-view="search" title="Search" data-icon="search"></button>
     <button data-view="traces" title="Traces" data-icon="pulse"></button>
-    <button data-view="changes" title="Changes" data-icon="branch"><span class="badge" id="changesBadge" hidden></span></button>
+    <button data-view="changes" title="Changes" data-icon="branch"><span class="badge" id="changesBadge" aria-hidden="true" hidden></span></button>
     <button data-view="specs" title="Specs: plan, then build task by task" data-icon="list"></button>
     <button data-view="steering" title="Steering: standing instructions" data-icon="compass"></button>
     <button data-view="memory" title="Memory &amp; context" data-icon="brain"></button>
   </nav>
 
   <!-- Sidebar -->
-  <aside class="sidebar" id="sidebar">
+  <aside class="sidebar" id="sidebar" aria-label="Sidebar">
     <section class="view" data-view="sessions">
       <div class="view-head"><span>Sessions</span><div class="actions"><button class="icon-btn sm" id="newSessionBtn" title="New session" data-icon="plus"></button></div></div>
       <div class="view-body">
@@ -74,8 +74,26 @@
     <section class="view" data-view="search">
       <div class="view-head"><span>Search</span></div>
       <div class="view-body pad">
-        <input class="field" id="grepInput" placeholder="Search text or regex" spellcheck="false">
-        <input class="field" id="grepGlob" placeholder="files to include, e.g. *.py" spellcheck="false">
+        <div class="grep-form">
+          <button class="grep-chev" id="replaceToggle" aria-expanded="false" aria-controls="replaceRow" aria-label="Replace" title="Replace" data-icon="chevron"></button>
+          <div class="grep-fields">
+            <div class="grep-box">
+              <input class="field" id="grepInput" placeholder="Search" spellcheck="false" aria-describedby="grepStatus">
+              <div class="grep-opts" role="group" aria-label="Search options">
+                <button class="grep-opt" id="grepCase" aria-pressed="false" aria-label="Match case" title="Match case">Aa</button>
+                <button class="grep-opt" id="grepWord" aria-pressed="false" aria-label="Whole word" title="Whole word"><u>ab</u></button>
+                <button class="grep-opt" id="grepRegex" aria-pressed="false" aria-label="Regular expression" title="Regular expression">.*</button>
+              </div>
+            </div>
+            <div id="replaceRow" hidden>
+              <input class="field" id="replaceInput" placeholder="Replace" spellcheck="false" aria-label="Replace with" title="With regular expression on, $1 to $9 are its groups">
+              <div class="replace-acts"><button class="btn sm" id="replaceBtn" disabled title="Make the changes, for you to review in the Review tab: nothing is written until you apply them">Preview replace</button></div>
+              <div class="hint" id="replaceNote"></div>
+              <div id="replaceSkipped"></div>
+            </div>
+            <input class="field" id="grepGlob" placeholder="files to include, e.g. *.py" spellcheck="false">
+          </div>
+        </div>
         <div class="hint" id="grepStatus"></div>
         <div id="grepResults"></div>
       </div>
@@ -91,7 +109,7 @@
     <section class="view" data-view="changes">
       <div class="view-head"><span>Changes</span><div class="actions"><button class="icon-btn sm" id="refreshGitBtn" title="Refresh" data-icon="refresh"></button></div></div>
       <div class="view-body">
-        <div class="group-head">Proposed by codepilot</div><div id="proposalList"></div>
+        <div class="group-head" id="proposalsHead">Proposed by codepilot</div><div id="proposalList"></div>
         <div class="group-head">Working tree <span class="muted" id="gitBranch"></span></div><div id="gitList"></div>
       </div>
     </section>
@@ -104,7 +122,7 @@
     </section>
     <section class="view" data-view="steering">
       <div class="view-head"><span>Steering</span><div class="actions">
-        <button class="icon-btn sm" id="newSteeringBtn" title="New steering doc" data-icon="plus"></button>
+        <button class="icon-btn sm" id="newSteeringBtn" title="New steering doc" aria-haspopup="menu" aria-expanded="false" data-icon="plus"></button>
         <button class="icon-btn sm" id="refreshSteeringBtn" title="Refresh" data-icon="refresh"></button>
       </div></div>
       <div class="view-body" id="steeringView"></div>
@@ -117,21 +135,23 @@
   <div class="resizer v" id="sidebarResizer"></div>
 
   <!-- Editor + bottom panel -->
-  <main class="center">
+  <main class="center" aria-label="Editor">
     <div class="tabs" id="editorTabs"></div>
     <div class="editor" id="editor"></div>
     <div class="resizer h" id="panelResizer"></div>
-    <section class="panel" id="panel">
+    <section class="panel" id="panel" aria-label="Panel">
       <div class="panel-tabs">
-        <button data-ptab="activity" class="on">Activity <span class="count" id="actCount">0</span></button>
-        <button data-ptab="output">Output</button>
-        <button data-ptab="terminal" id="terminalTabBtn">Terminal <span class="count" id="termCount" hidden>0</span></button>
+        <div class="ptabs" role="tablist" aria-label="Panel">
+          <button data-ptab="activity" class="on" role="tab" id="ptabActivity" aria-controls="activity">Activity <span class="count" id="actCount">0</span></button>
+          <button data-ptab="output" role="tab" id="ptabOutput" aria-controls="panelOutput">Output</button>
+          <button data-ptab="terminal" id="terminalTabBtn" role="tab" aria-controls="panelTerminal">Terminal <span class="count" id="termCount" hidden>0</span></button>
+        </div>
         <div class="spacer"></div>
         <button class="icon-btn sm" id="clearActivity" title="Clear" data-icon="trash"></button>
         <button class="icon-btn sm" id="closePanel" title="Close panel" data-icon="x"></button>
       </div>
-      <div class="panel-body" data-ptab="activity" id="activity"></div>
-      <div class="panel-body" data-ptab="output" hidden>
+      <div class="panel-body" data-ptab="activity" id="activity" role="tabpanel" aria-labelledby="ptabActivity"></div>
+      <div class="panel-body" data-ptab="output" id="panelOutput" role="tabpanel" aria-labelledby="ptabOutput" hidden>
         <div class="run-bar">
           <button class="btn" id="runTestsBtn"><span data-icon="play"></span>Run tests</button>
           <button class="btn" id="runChecksBtn" title="Linters, type checkers, security scanners"><span data-icon="check"></span>Run checks</button>
@@ -142,18 +162,18 @@
         </div>
         <div id="output" class="output"></div>
       </div>
-      <div class="panel-body term-body" data-ptab="terminal" hidden>
+      <div class="panel-body term-body" data-ptab="terminal" id="panelTerminal" role="tabpanel" aria-labelledby="terminalTabBtn" hidden>
         <div class="term-bar">
           <select class="field sm term-select" id="termSelect" title="Switch terminal (double-click to rename)" aria-label="Terminals"></select>
           <span class="mono muted term-cwd" id="termCwd"></span>
           <span class="term-status muted" id="termStatus"></span>
-          <button class="btn sm" id="termRestart" hidden>Restart</button>
+          <button class="btn sm" id="termRestart" title="Restart" hidden><span data-icon="refresh"></span><span class="lbl">Restart</span></button>
           <div class="spacer"></div>
-          <button class="btn sm" id="termSendSel" title="Paste the selected terminal text into the chat">Selection → chat</button>
+          <button class="btn sm" id="termSendSel" title="Paste the selected terminal text into the chat"><span data-icon="chat"></span><span class="lbl">Selection → chat</span></button>
           <button class="icon-btn sm" id="termNew" title="New terminal (in the session's folder)" data-icon="plus"></button>
           <button class="icon-btn sm" id="termRename" title="Rename terminal" data-icon="edit"></button>
           <button class="icon-btn sm" id="termKill" title="Kill terminal" data-icon="trash"></button>
-          <button class="icon-btn sm" id="termMore" title="More terminal actions" data-icon="chevron"></button>
+          <button class="icon-btn sm" id="termMore" title="More terminal actions" aria-haspopup="menu" aria-expanded="false" data-icon="chevron"></button>
         </div>
         <div class="term-host" id="termHost">
           <div class="term-empty" id="termEmpty" hidden><span id="termEmptyText">No terminals are open.</span><button class="btn" id="termEmptyNew"><span data-icon="plus"></span>New Terminal</button></div>
@@ -164,7 +184,7 @@
   <div class="resizer v" id="chatResizer"></div>
 
   <!-- Chat -->
-  <aside class="chat" id="chat">
+  <aside class="chat" id="chat" aria-label="Chat">
     <div class="chat-head">
       <button class="chat-title" id="chatTitleBtn" title="Switch session" aria-haspopup="listbox" aria-expanded="false"><span id="chatTitle">New session</span><span data-icon="chevron" class="caret"></span></button>
       <select class="field sm mode-select" id="modeSelect" title="Mode: a focused agent profile"></select>
@@ -188,13 +208,16 @@
           <button class="chip-btn" id="atBtn" title="Reference a file" data-icon="at"></button>
           <button class="chip-btn" id="imgBtn" title="Attach images (or paste / drop them)" data-icon="image"></button>
           <input type="file" id="imgFile" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden>
-          <label class="toggle" title="Run tests without asking each time"><input type="checkbox" role="switch" id="autoApprove"><span>auto-run tests</span></label>
-          <label class="toggle" title="Write proposed edits immediately, for this session (each can be undone in Changes)"><input type="checkbox" role="switch" id="autoApply"><span>auto-apply edits</span></label>
-          <div class="spacer"></div>
-          <button class="chip-btn busy-act" id="steerBtn" title="Steer: codepilot reads this at its next step, while it keeps working (Ctrl+Enter)" data-icon="history" hidden>Steer</button>
-          <button class="chip-btn busy-act" id="queueBtn" title="Queue: run this after the current work finishes (Enter)" data-icon="list" hidden>Queue</button>
-          <button class="send" id="sendBtn" title="Send (Enter)" data-icon="send"></button>
-          <button class="send stop" id="stopBtn" title="Stop" data-icon="stop" hidden></button>
+          <div class="composer-opts">
+            <label class="toggle" title="Run tests without asking each time"><input type="checkbox" role="switch" id="autoApprove"><span>auto-run tests</span></label>
+            <label class="toggle" title="Write proposed edits immediately, for this session (each can be undone in Changes)"><input type="checkbox" role="switch" id="autoApply"><span>auto-apply edits</span></label>
+          </div>
+          <div class="composer-acts">
+            <button class="chip-btn busy-act" id="steerBtn" title="Steer: codepilot reads this at its next step, while it keeps working (Ctrl+Enter)" data-icon="history" hidden>Steer</button>
+            <button class="chip-btn busy-act" id="queueBtn" title="Queue: run this after the current work finishes (Enter)" data-icon="list" hidden>Queue</button>
+            <button class="send" id="sendBtn" title="Send (Enter)" data-icon="send"></button>
+            <button class="send stop" id="stopBtn" title="Stop (Ctrl+.)" data-icon="stop" hidden></button>
+          </div>
         </div>
       </div>
       <div class="quick" id="quick"></div>
@@ -202,7 +225,7 @@
   </aside>
 
   <!-- Status bar -->
-  <footer class="statusbar">
+  <footer class="statusbar" aria-label="Status">
     <span class="sb-item" id="sbProvider"></span>
     <span class="sb-item" id="sbBranch"></span>
     <span class="sb-item" id="sbTest"></span>
@@ -217,8 +240,8 @@
 <!-- Command palette -->
 <div class="palette" id="palette" hidden>
   <div class="palette-box">
-    <input id="paletteInput" placeholder="Go to file…" spellcheck="false">
-    <div id="paletteList"></div>
+    <input id="paletteInput" placeholder="Go to file…   > commands   : line" spellcheck="false" role="combobox" aria-controls="paletteList" aria-expanded="true" aria-autocomplete="list">
+    <div id="paletteList" role="listbox" aria-label="Results"></div>
   </div>
 </div>
 
@@ -236,7 +259,7 @@
 <!-- Open folder -->
 <div class="palette" id="folderDialog" hidden>
   <div class="palette-box folder-box">
-    <div class="fd-head"><b>Open folder</b><span class="spacer"></span><label class="toggle"><input type="checkbox" role="switch" id="fdHidden"><span>show hidden</span></label><button class="icon-btn sm" id="fdClose" title="Close" data-icon="x"></button></div>
+    <div class="fd-head"><b id="fdTitle">Open folder</b><span class="spacer"></span><label class="toggle"><input type="checkbox" role="switch" id="fdHidden"><span>show hidden</span></label><button class="icon-btn sm" id="fdClose" title="Close" data-icon="x"></button></div>
     <div class="fd-path"><button class="icon-btn sm" id="fdUp" title="Up one level" data-icon="up"></button><input id="fdInput" spellcheck="false" title="Type or paste a path and press Enter"></div>
     <div class="fd-body"><div class="fd-places" id="fdPlaces"></div><div class="fd-list" id="fdList"></div></div>
     <div class="fd-foot"><span class="hint" id="fdHint"></span><span class="spacer"></span><button class="btn" id="fdCancel">Cancel</button><button class="btn primary" id="fdOpen">Open</button></div>
@@ -245,7 +268,7 @@
 <!-- Report a problem -->
 <div class="palette" id="reportDialog" hidden>
   <div class="palette-box report-box">
-    <div class="fd-head"><b>Report a problem</b><span class="spacer"></span><button class="icon-btn sm" id="rpClose" title="Close" data-icon="x"></button></div>
+    <div class="fd-head"><b id="rpHeading">Report a problem</b><span class="spacer"></span><button class="icon-btn sm" id="rpClose" title="Close" data-icon="x"></button></div>
     <div class="rp-body">
       <label class="rp-label">Title<input class="field" id="rpTitle" placeholder="Short summary, e.g. “Applied changes reappear after restart”" spellcheck="true"></label>
       <label class="rp-label">What happened?<textarea class="field" id="rpDesc" rows="4" placeholder="What you did, what you expected, and what happened instead."></textarea></label>
@@ -257,13 +280,26 @@
   </div>
 </div>
 <div class="ctx-menu" id="ctxMenu" hidden></div>
+<!-- Said, not shown (a11y.js): what can wait, and what can't -->
+<div class="sr-only" id="srPolite" role="status"></div>
+<div class="sr-only" id="srNow" role="alert"></div>
 
 <script src="/static/layout.js"></script>
+<script src="/static/keys.js"></script>
 <script src="/static/app.js"></script>
+<script src="/static/palette.js"></script>
+<script src="/static/place.js"></script>
+<script src="/static/linesel.js"></script>
+<script src="/static/editor.js"></script>
+<script src="/static/filekinds.js"></script>
+<script src="/static/tabstate.js"></script>
 <script src="/static/sessions.js"></script>
 <script src="/static/folders.js"></script>
+<script src="/static/gitview.js"></script>
+<script src="/static/searchview.js"></script>
 <script src="/static/diff.js"></script>
 <script src="/static/steps.js"></script>
+<script src="/static/replies.js"></script>
 <script src="/static/checkpoints.js"></script>
 <script src="/static/verify.js"></script>
 <script src="/static/taskcard.js"></script>
@@ -273,6 +309,8 @@
 <script src="/static/policy.js"></script>
 <script src="/static/deps.js"></script>
 <script src="/static/cost.js"></script>
+<script src="/static/memoryview.js"></script>
 <script src="/static/specs-quick.js"></script>
+<script src="/static/a11y.js"></script>
 </body>
 </html>

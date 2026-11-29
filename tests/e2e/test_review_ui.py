@@ -1,5 +1,6 @@
 """Reviewing changes and approving commands: the bar above the composer and the Review tab."""
 
+import pytest
 from uihelpers import open_app
 
 
@@ -203,3 +204,83 @@ def test_a_long_command_waiting_for_approval_is_one_line_in_the_chat(page, serve
     page.click("#rbApprove")
     page.locator("#transcript .wait-row.approved").wait_for()
     assert page.evaluate(ONE_LINE, "#transcript .wait-row.approved"), "the decision is one line too"
+
+
+STEP = """() => { const d = [...document.querySelectorAll('#transcript details.tool')].at(-1); if (!d) return null;
+  return { verb: d.querySelector('.tverb').textContent, spinning: !!d.querySelector('.st .spinner'),
+           err: d.querySelector('.st').classList.contains('err'), waiting: d.classList.contains('waiting') }; }"""
+
+
+def test_a_command_waiting_for_approval_says_so_and_a_denied_one_didnt_run(page, server, session):
+    open_app(page)
+    send(page, "delete build")
+    page.locator("#rbDeny").wait_for()
+    step = page.evaluate(STEP)
+    assert step["verb"] == "Wants to run" and not step["spinning"] and step["waiting"], step  # not "Ran", not spinning
+    page.click("#rbDeny")
+    wait_idle(page)
+    step = page.evaluate(STEP)
+    assert step["verb"] == "Didn't run" and not step["err"], step  # a decision, not an error
+    page.reload()
+    page.locator("#transcript details.tool").first.wait_for()
+    step = page.evaluate(STEP)
+    assert step["verb"] == "Didn't run" and not step["err"], step
+
+
+def test_an_approved_command_reads_as_any_step_that_ran(page, server, session):
+    open_app(page)
+    send(page, "run python please")
+    page.locator("#rbApprove").wait_for()
+    assert page.evaluate(STEP)["verb"] == "Wants to run"
+    page.click("#rbApprove")
+    page.locator("#transcript .tool pre", has_text="ran-42").wait_for(state="attached")
+    wait_idle(page)
+    step = page.evaluate(STEP)
+    assert step["verb"] == "Ran" and not step["waiting"] and not step["err"], step
+
+
+# Apply, Reject and Open file in the Review tab's header: where they are, the bar's edges, and the editor's width.
+HEADER = """() => {
+  const bar = document.querySelector('.rv-main > .ed-bar'), b = bar.getBoundingClientRect();
+  const btns = [...bar.querySelectorAll('[data-apply], [data-reject], #rvOpen')].map((x) => x.getBoundingClientRect());
+  return { n: btns.length, tops: btns.map((r) => r.top), inside: btns.every((r) => r.left >= b.left - 0.5 && r.right <= b.right + 0.5),
+           editor: document.querySelector('.center').getBoundingClientRect().width };
+}"""
+
+
+def review_header(page, sidebar, chat):
+    page.add_init_script(f"localStorage.setItem('cp--sidebar-w', '{sidebar}px'); localStorage.setItem('cp--chat-w', '{chat}px')")
+    open_app(page)
+    send(page, "fix two things")
+    page.locator("#rbReview").click()
+    page.locator(".rv-main > .ed-bar [data-apply]").wait_for()
+    return page.evaluate(HEADER)
+
+
+@pytest.mark.parametrize("sidebar, chat, editor_w", [(484, 440, 460), (424, 440, 520), (284, 440, 660)])
+def test_the_review_headers_buttons_stay_together_on_one_line(page, server, session, sidebar, chat, editor_w):
+    h = review_header(page, sidebar, chat)
+    assert abs(h["editor"] - editor_w) <= 2, h  # the pane sizes took
+    assert h["n"] == 3 and max(h["tops"]) - min(h["tops"]) < 2 and h["inside"], f"Apply, Reject and Open file split: {h}"
+
+
+def test_in_a_narrow_editor_the_review_headers_buttons_stay_together_inside_it(page, server, session):
+    # Sizes that would leave a 400px editor get 440 (small-windows), and the change list goes above the diff, so the
+    # diff pane is never the 120px beside the list this once guarded: the buttons keep one line inside the header.
+    h = review_header(page, 500, 484)
+    assert abs(h["editor"] - 440) <= 2, h
+    assert h["n"] == 3 and max(h["tops"]) - min(h["tops"]) < 2 and h["inside"], h
+
+
+def test_after_a_click_on_the_review_tab_j_still_moves_the_list(page, server, session):
+    """Tabs take focus from the keyboard, not from a click: Review's keys act from the Review or the page, so a tab
+    that kept focus after a click would swallow them."""
+    server.store.add_proposal(session.id, "agent/core.py", "a - b", "a + b", "fix the sign")
+    server.store.add_proposal(session.id, "Makefile", "echo eval", "echo evaluate", "say more")
+    open_app(page)
+    page.evaluate("openReview()")
+    page.click("#tree [data-file='Makefile']")
+    page.locator("#editorTabs [data-tab='review']").click()
+    first = page.locator(".rv-item.on").get_attribute("data-rv")
+    page.keyboard.press("j")
+    page.wait_for_function(f"() => document.querySelector('.rv-item.on').dataset.rv !== '{first}'")

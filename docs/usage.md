@@ -5,6 +5,7 @@
 - [Talking to it](#talking-to-it)
 - [Modes](#modes)
 - [Changes: proposals, Apply, Undo](#changes-proposals-apply-undo)
+  - [Committing and discarding](#committing-and-discarding)
 - [Approvals: commands, tests, checks](#approvals-commands-tests-checks)
 - [Common workflows](#common-workflows)
 - [Traces and logs](#traces-and-logs)
@@ -34,7 +35,8 @@
 
 - **Activity bar (far left):** switches the sidebar between Sessions, Explorer, Progress, Search, Traces, Changes and
   Memory. Click the active icon to collapse the sidebar. Progress's icon counts the plan or spec run under way ("2/5").
-- **Editor:** opens files (with syntax highlighting), trace timelines and diffs as tabs.
+- **Editor:** opens files (with syntax highlighting), trace timelines and diffs as tabs. They come back after a reload
+  or a restart, unsaved edits included (see [files and folders](#files-and-folders)).
 - **Chat (right):** the conversation, with every tool call shown as a card you can expand. Its title switches
   sessions.
 - **Bottom panel** (closed until you open it: ⌘J, the toggle in the title bar, or the Terminal menu; then it remembers):
@@ -43,13 +45,30 @@
   [the terminal](#the-terminal)).
 - **Title bar:** the open folder, file search (⌘P), the **Terminal** menu, and buttons to show or hide the
   sidebar, bottom panel and chat, and to switch theme.
+- **⌘P goes anywhere.** With nothing typed it lists the files you were last in, the one before this one on top, so
+  ⌘P then Enter switches between two files (each folder has its own list). Type a name to find a file, and the
+  sessions whose title or folder matches under **Sessions**. `name:12` opens a file at line 12; `:12` goes to line 12
+  in the file shown, also while you edit it (the caret moves there and your unsaved text stays). Start with `>`, or
+  press ⇧⌘P, for **commands**: the pane toggles and theme, each sidebar view, new session, file, folder or terminal,
+  add a folder, save, close the tab or the other tabs, run tests or checks, stop, review or apply changes, compact,
+  each mode and model tier, report a problem, restart the server. Type any words of a command's name, in any order
+  ("tog side"); its shortcut is shown beside it, and one that can't run now (Save with nothing being edited, Stop
+  with nothing running) isn't listed.
 - **Status bar:** provider and region, git branch, detected test command, GitHub login, how full the
   session's memory is, and tokens used.
 
 All panes resize by dragging their edges. The layout (sizes, hidden panes, the open sidebar view and
 bottom-panel tab) and the theme are remembered per browser. Sizes always fit the window: when it gets smaller (say
-a laptop leaves its external monitor), the sidebar, chat and bottom panel shrink so the editor and the message box
-stay on screen, and your sizes come back when the window is big again.
+a laptop leaves its external monitor), the sidebar and chat shrink toward their narrowest before the editor goes under
+440px, and the bottom panel shrinks so the editor and the message box stay on screen; your sizes come back when the
+window is big again. In a window 821–935px wide, where even that would leave the editor under 400px, the sidebar
+steps aside until the window grows; your own choice to show or hide it is kept. Show it yourself (its icon, the
+toggle, ⌘B) and it stays until you next resize the window. Under 821px the panes stack and the page scrolls down.
+
+In a narrow editor or panel, toolbar buttons show icons instead of words (hover for the name), the path is shortened
+first, and nothing is cut off. The Review tab puts its list of changes above the diff once the editor is 640px or
+narrower. Each folder's open tabs and the Explorer's open
+folders are remembered too (see [tabs come back](#tabs-come-back)).
 
 ## Start working on a folder
 
@@ -101,10 +120,32 @@ You can manage files yourself, as in any IDE. Use the title-bar **File** menu, t
   Right-click a folder to create inside it, or empty space to create at the top level. Type `/` in the
   name for subfolders, e.g. `utils/helpers.py`; missing folders are created. Existing files are never
   overwritten.
-- **Edit:** the **Edit** button on an open file, or right-click → **Edit**, opens a plain-text editor. A
-  new file opens in it straight away. **Save** (⌘S) writes the file; a ● on the tab means unsaved changes,
-  and closing the tab asks first. **Done** returns to the highlighted view. If the file changed on disk
-  since you opened it (you elsewhere, a tool, an applied proposal), Save asks before overwriting.
+- **Edit:** the **Edit** button on an open file, or right-click → **Edit**, opens it in a code editor
+  ([CodeMirror](https://codemirror.net), loaded the first time you edit): syntax highlighting for the languages the
+  view highlights, line numbers, the caret's line marked, matching brackets, indentation as you type (four spaces, or
+  a tab in a file indented with tabs; Tab and Shift+Tab indent and dedent the selected lines), its own undo and redo,
+  and several cursors. There's no completion. A new file opens in it straight away. **Save** (⌘S) writes the file; a ●
+  on the tab means unsaved changes, and closing the tab asks first. **Done** returns to the highlighted view, asking
+  first if there are unsaved changes. If the file changed on disk since you opened it (you elsewhere, a tool, an
+  applied proposal), your edits are kept and Save asks before overwriting. The file's line endings are kept.
+  Edit and Done keep your place: the editor opens at the line you were reading, and Done returns to the line you
+  were editing. Each tab remembers where it was when you switch away and back.
+- **Find and replace** (⌘F, in the editor): **Match case**, **Whole word** and **Regular expression**; Enter and
+  Shift+Enter go to the next and previous match, **Replace** changes the selected match and moves on, **Replace all**
+  changes every one (each is one ⌘Z). Esc closes it and puts you back in the text. **Go to line** is ⌃G. Outside the
+  editor, ⌘F is the browser's own find.
+- **Leaving the editor by keyboard:** Tab indents, so it doesn't move on. F6 goes to the next pane, or press Esc and
+  then Tab (within two seconds) to go to the next control.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/editor-dark.webp">
+  <img alt="Editing agent/core.py: find and replace open at the top of the editor, searching for “sides”, with each match marked, the current one outlined, and the caret's line marked" src="assets/editor-light.webp" width="560">
+</picture>
+
+- **Files that aren't text.** A binary file (one with a zero byte in its first 8,000 bytes, as git decides) opens as
+  its name and size, with no text view, **Edit** or **Ask**. A text file that isn't UTF-8 (Latin-1, say) is shown, with
+  a line saying it can't be edited here: saving would write it back as UTF-8 and change every character UTF-8 can't
+  read.
 - **Rename…** (F2): a new name, or a workspace-relative path to move it. Open tabs follow the file.
 - **Delete** (Delete or ⌘⌫): asks first, then moves the item to codepilot's trash
   (`~/.codepilot/trash`). **Undo** in the notification puts it back.
@@ -118,6 +159,77 @@ terminal, your other editor, git) shows up within about two seconds, and right a
 open file reloads in place. If you have unsaved edits in it, they're kept and you're told it changed;
 saving then asks before replacing the newer file. The ↻ button still forces a full reload.
 
+**Git marks.** In a folder that is a git repository's root, a changed file has a letter at the end of its row and a
+name in a matching colour: **M** modified, **U** untracked (new), **A** added, **R** renamed, **!** a conflict. A folder
+that holds a change has a dot, open or closed, and so does an added folder's own row when its repository has changes.
+Hover a letter for the word; a screen reader hears it ("core.py, modified"). Marks follow saves, applied and undone
+changes, and commits, staging or resets you make in the terminal, within a disk check (about two seconds). One case
+waits for the next reload of the list: a file that is neither open nor already changed, edited in place by a program
+outside codepilot. ↻ in the Changes view reloads it.
+
+### Search and replace
+
+The **Search** view (its icon in the activity bar) looks through every folder of the session, main first:
+the files git would list (`.gitignore` is honoured in a checkout), hidden folders such as `.github/` included, binary
+files left out. What you type is matched as plain text, ignoring case. Three switches at the right of the box change
+that, and are remembered: **Aa** match case, **ab** whole word, **.\*** regular expression (Python's syntax). Whole
+word means no letter, digit or `_` right before or after the match, so `(foo` as a whole word finds `(foo` in
+`x (foo)` but not in `a(foo`. **files to include** narrows it with a pattern such as `*.py` or `src/*`, about the
+path inside its own folder or the file's name.
+
+Each line with a match is listed under its file, with every match on it marked: what's marked is exactly what was
+found. A file is matched line by line, so `^` and `$` are the start and end of a line and a pattern can't span lines.
+A match is at least one character: `^` alone finds nothing, and `a*` finds runs of `a`. A very long line is shown cut
+around its first match. An expression that isn't valid says why under the box (a screen reader hears it) and nothing
+is searched. The list stops at 300 lines and says so; narrow the search to see the rest. Click a line, or press
+Enter on it, to open the file there. This is your own search: codepilot's `search_code` tool is separate.
+
+**Replace** (the chevron left of the box) adds a **Replace** field and a **Preview replace** button. Preview replace
+writes nothing: it makes one change per file with matches, for you to review like codepilot's, and opens the Review
+tab on them. Apply them one by one or with **Apply all**, reject them, and **Undo** an applied one, as any change; a
+toast says how many matches in how many files. It uses the text, the switches and **files to include** as they are
+when you press it, and covers every match in every file, even past the 300 lines the list shows (the status line and
+the toast say so). It never applies by itself, even with **auto-apply edits** ticked or `CODEPILOT_AUTO_APPLY=1`. With
+**.\*** on, `$1` to `$9` in the replacement are the expression's groups (one digit: `$10` is group 1 then `0`; a group
+that took no part is empty, and naming one the expression doesn't have is refused). Any other `$`, and every
+backslash, is itself; without **.\***, the replacement is plain text.
+
+A file is changed line by line, as it was searched, and keeps its line endings, its byte order mark and whether it
+ends with a newline. Some files with matches aren't changed, and are named under the button with the reason: binary
+files, files that aren't UTF-8 (writing them back would corrupt them), files over 1 MB, files open with unsaved edits
+(the search reads the disk: save first), and links to files outside the session's folders. More than 200 files is
+refused with how to narrow it. A second preview replaces what the first left waiting.
+
+These changes are yours, not codepilot's: they aren't rows in the chat or in Progress, codepilot doesn't wait on them
+to carry on after a review and a spec run doesn't pause for them, **Verify** leaves them out, and Edit or Retry on a
+message leaves them waiting (an applied one is offered for undo with the rest). codepilot is told, at your next
+message, of each one you applied ("the user replaced text in …"), and of nothing else about them. Each change is the
+whole file as previewed, so it applies only while the file is exactly as it was: once anything else changes the file
+(you, codepilot, another program), it's out of date, and the Search view says so with **Preview again**. **Apply all**
+applies codepilot's changes first and then yours: if codepilot changed the same file, yours is out of date, said in a
+notification with **Preview again**, which takes codepilot's change in.
+
+### Tabs come back
+
+A reload, `make restart` or closing the window doesn't cost you your place. When the page loads, or you open a session
+on a folder, that folder's tabs come back in their order with the same one active: files, images, binary files,
+traces, specs, the working-tree diff, and **Review changes** when that session has changes to review. Each file is
+where you left it: its top line, Preview or Source (and a Preview's scroll), its selected lines, and the editor if you
+were editing. The Explorer opens the same folders. A file that's gone from disk is left out, unless you had unsaved
+edits in it.
+
+**Unsaved edits come back too**, in the editor and marked ●. If the file changed on disk since, your edit is kept,
+you're told once, and Save asks before overwriting, as it does while a file is open. If the file was deleted, the tab
+comes back with your edit, says the file is gone, and Save writes it again. The page asks "Leave site?" only when an
+edit couldn't be kept: over a million characters, or the browser's storage full or blocked.
+
+Tabs are kept per folder, not per session: sessions on the same folder share one set, and switching to a session on
+another folder swaps them for that folder's, which come back when you return. A closed tab, or a saved or discarded
+edit, is forgotten. They're stored in this browser (the app window has its own profile); a folder not opened for 30
+days is forgotten, and so are all but the 20 most recent. **One limit:** two windows open on the same folder each
+write that folder's tabs whole, so the last one to change wins, and unsaved edits typed in one can be replaced by the
+other's when it next loads.
+
 ## Talking to it
 
 Write as you would to a colleague. Be specific about the goal and what "done" looks like.
@@ -126,11 +238,22 @@ Write as you would to a colleague. Be specific about the goal and what "done" lo
 - Type `@` and pick a file from the autocomplete: `@src/billing/invoice.py`
 - Reference lines: `@src/billing/invoice.py:40-80`
 - Drag a file or folder from the Explorer into the message box.
-- In an open file, click line numbers (shift-click for a range), then **Add lines**.
+- In an open file, select the lines you mean: drag over the code (or double-click a word, triple-click a line), or
+  click a line number and shift-click another for a range. The toolbar shows them ("L 5–10"); **Add lines** or ⌘L
+  puts the reference in the message box (`@src/app.py:5-10`). Copy still copies the text you selected. Lines you
+  dragged over clear with a click in the code or Esc; lines chosen from the numbers stay until you click their number
+  again, and both come back with the tab after a reload.
 - Right-click any file for **Add to chat**, **Copy relative/absolute path** and **Copy @reference**.
 
 Referenced files (or line ranges) are attached to your message automatically, so the assistant doesn't
 have to go looking. Paths in its answers (`src/app.py:42`) are links that open the file at that line.
+
+**Copy a reply:** hover over a reply (or Tab to it) and press the copy button at its end. You get the reply's
+Markdown as codepilot wrote it, code fences and all, ready for a PR description or another prompt; the same
+after a reload. A reply you stopped keeps its `_(stopped)_` at the end. One reply is one block of the
+assistant's words: in a turn with steps, each block between steps is its own reply with its own Copy. A
+code block names its language at its top right, as the reply wrote it (`py` stays `py`), beside its own Copy,
+which copies only the code.
 
 **Commands:** type `/` for a menu of commands and skills. Commands act in the app straight away, with no
 model call:
@@ -214,7 +337,8 @@ changes codepilot applied are covered: what commands, the terminal or other edit
 **Notifications:** if you switch to another tab or app, codepilot shows a desktop notification when it
 finishes or needs your approval (your browser asks permission the first time).
 
-**Stop:** the stop button halts a running turn at the next safe point.
+**Stop:** the stop button (or ⌘., Ctrl+. on Windows and Linux) halts a running turn at the next safe point.
+In a narrow chat, Steer, Queue and Stop move to a line of their own under the switches rather than off the edge.
 
 **What it did, step by step.** Each thing codepilot does is one row in plain words: "Read agent/core.py",
 "Searched for `get_price`", "Ran the tests", "Wrote design.md" (spec steps have the Specs icon). Click a row for the
@@ -319,7 +443,35 @@ codepilot **never commits, pushes or changes branches on its own**. Its git tool
 commit, branch, merge or push, it runs the git command with `run_command`, so you approve each one. Before it does,
 the turn context tells it whether the branch is behind its upstream, and whether a merge or rebase is half done with
 conflicted files. Commands run without a terminal: an editor or password prompt fails at once instead of hanging.
-The **Changes** view shows the working tree diff.
+
+### Committing and discarding
+
+The **Changes** view lists each repository's changed files under its own heading (the main folder, then each added
+folder that is a repository's root), with the same letters as the Explorer and the words in a tooltip. Deleted files
+are listed too (**D**). Click a file to open it; click a deleted one to see what was deleted, in the working-tree diff
+(against the last commit, staged or not). Each file of a new folder is listed on its own. A very large untracked
+folder (an un-ignored `node_modules`) shows its first 2,000 files and says how many there are; that folder usually
+belongs in `.gitignore`.
+
+**Commit.** Every file has a tick box, ticked by default, and the list says how many are ticked ("3 of 4"); the box
+beside the count ticks or unticks them all. Write a message under the list and press **Commit** (or
+<kbd>⌘</kbd><kbd>Enter</kbd> in the message box). It commits the ticked files as they are on disk, new and deleted ones
+included, on the current branch, with your message exactly as you typed it and your own git identity. Anything you
+staged in the terminal and didn't tick stays staged. Your hooks run. A toast shows the short hash and the subject.
+- Commit can't be pressed with no message, nothing ticked, or while codepilot is working in that folder (in any
+  session on it, including a turn waiting for your approval). The line under the button says which.
+- If git refuses (a failing hook, no identity set, a merge in progress with only some files ticked), git's own words
+  appear under the box, your message is kept, and the files and what's staged are exactly as they were. With every
+  file ticked, a commit concludes a merge.
+- <kbd>⌘</kbd><kbd>Enter</kbd> in the message box only ever commits; it never approves a command that's waiting.
+- There is no staging area here, and no amend, push, pull, branches or stash: use the terminal for those.
+
+**Discard.** Each file has a Discard button (shown on hover or focus). It asks first, naming the file and what is lost:
+a file the last commit has goes back to it, staged changes included; a new file moves to codepilot's trash. If the file
+is open with unsaved edits, those are lost too, and it says so. What you had is kept in `~/.codepilot/trash`, and
+**Undo** in the notification puts it back, unless the file has changed since (then it says so and leaves the newer
+file alone). Undo puts back the files, not what was staged: a staged file comes back unstaged. Afterwards an open tab
+shows the file as it now is, or closes if the file is gone.
 
 ## Approvals: commands, tests, checks
 
@@ -335,7 +487,9 @@ The **Changes** view shows the working tree diff.
 
 Approvals appear in the same **review bar** above the message box, with the exact command: **Run**
 (or <kbd>⌘</kbd><kbd>⏎</kbd> from anywhere) or **Deny**. The chat keeps a one-line record ("Approved: …").
-A pending approval is still there after a page reload.
+A pending approval is still there after a page reload. While it waits, its step reads "Wants to run …" (or "Wants to
+run the tests", "Wants to open …"); once approved it reads "Ran …" like any step, and once denied "Didn't run …", with a
+neutral mark rather than an error's.
 
 **Always allow … in this session** (under the command) skips asking for commands that start the same way,
 such as `pytest`, `npm test` or `make eval-bedrock`, until the session ends. For an interpreter it keeps the script:
@@ -435,6 +589,13 @@ A session isn't a series of one-off prompts. It remembers in four layers:
    as "tests need `make db-up` first".
 
 Start a fresh session when you switch to an unrelated task. It's cheaper, and focus improves.
+
+**The Memory view** (the activity bar's Memory & context) shows all of this in sections you can fold: click a heading,
+or press Enter or Space on it. At first working memory, the conversation summary, workspace notes, the commands
+always allowed in this session and token usage are open; analysers, modes, skills and the always-on steering are
+folded. Each heading says how many it holds (the percentage for working memory, the rules allowed, the analysers
+found, the modes and skills, the always-on steering docs). The view remembers which you keep open, in this browser.
+Paths are shown with `~` for your home folder and wrap inside the sidebar.
 
 ## Steering
 
@@ -569,22 +730,55 @@ issue (a short summary you review before submitting). Details: [troubleshooting]
 
 ## Keyboard shortcuts
 
-| Keys (⌘ = Ctrl on Linux) | Action |
+codepilot writes shortcuts the way your system does. On macOS: ⌘ Command, ⌥ Option, ⌃ Control, ⌫ Delete. On Windows
+and Linux: ⌘ is Ctrl+, ⌥ is Alt+ and ⌃ is Ctrl+ (so ⌘P is Ctrl+P, ⌥W is Alt+W), and Delete in the Explorer is the Delete
+key.
+
+| Keys | Action |
 |---|---|
-| Ctrl+` | Toggle the terminal panel (the title-bar **Terminal** menu does everything without shortcuts) |
-| ⌘P | Go to file |
+| ⌃` | Toggle the terminal panel (the title-bar **Terminal** menu does everything without shortcuts) |
+| ⌘P | Go to a file (the recent ones first), `name:line`, `:line` or a session |
+| ⇧⌘P | Commands (⌘P, then `>`) |
 | ⌘B | Toggle sidebar |
 | ⌘J | Toggle bottom panel |
-| ⌘L | Focus chat |
-| ⌘C (file selected in Explorer) | Copy its path |
-| F2 / Delete or ⌘⌫ (Explorer) | Rename / delete the selected file or folder |
+| ⌘L | Focus chat, adding the lines selected in the open file (in Edit mode, only focus) |
+| F6 / Shift+F6 | Next / previous pane: sidebar, editor, bottom panel, chat (those shown) |
+| ⌘C (Explorer) | Copy the focused file's or folder's path |
+| F2 / Delete or ⌘⌫ (Explorer) | Rename / delete the focused file or folder |
+| Shift+F10 or the menu key (Explorer) | The focused row's menu, as a right-click opens it |
 | ⌘S | Save the file you're editing |
+| ⌘F / ⌃G (editor) | Find and replace in the file / go to line |
+| Tab / Shift+Tab (editor) | Indent / dedent; Esc then Tab, or F6, leaves the editor |
+| ⌘Z / ⇧⌘Z (editor) | Undo / redo (on Windows, redo is Ctrl+Y) |
+| ⌥⌘↓ / ⌥⌘↑, ⌘D (editor) | Another cursor below / above, the next match of the selection; Alt+drag selects a column |
 | ↑ / ↓ (message box) | Earlier / later prompts |
-| Alt+W | Close editor tab |
+| ⌥W | Close editor tab |
 | Enter / Shift+Enter | Send / new line |
 | Enter / ⌘Enter (while it works) | Queue a message to run after / steer the running work |
+| ⌘. (while it works) | Stop the running work |
 | `@` / `/` / `#` | Reference a file / run a command or skill / attach a steering doc |
 | Esc | Close popups |
+
+Everything you can click can also be reached with Tab and used with Enter or Space: rows in the sidebar's lists, the
+Review list, links in replies, and a message's Edit, Retry and Undo (shown while one has focus). Lists that are one Tab
+stop move with the arrow keys:
+
+| Where | Keys |
+|---|---|
+| Explorer | ↑ ↓ move, Home / End first / last, → opens a folder or goes into it, ← closes it or goes to its folder, Enter or Space opens, typing jumps to a name |
+| Editor and panel tabs | ← → show the next tab, Home / End the first / last; Delete closes an editor tab (asking first if it has unsaved edits) |
+| Menus | Opening one puts focus on its first item; ↑ ↓, Home / End and a letter move; Enter runs; Esc closes and returns focus |
+| ⌘P | Focus stays in its box: ↑ ↓ move through the list, Enter opens or runs the one you're on, Esc closes |
+| Line numbers in a file | ↑ ↓, Page Up / Down, Home / End move; Enter or Space selects the line, Shift+Enter extends the selection |
+| Review | j / k or ↓ / ↑ move, a applies, r rejects: from the Review itself or with nothing focused, never while you're in the Explorer, a tab strip, a menu or a dialog |
+
+Dialogs (prompts, confirmations, Open folder, Report a problem, Go to file or command) keep Tab inside them, close with Esc, and
+give focus back to what opened them. A confirmation for something that can't be undone (Delete, Discard) starts on
+**Cancel**, so Enter cancels; Tab to the red button to confirm.
+
+With a screen reader, codepilot says when a turn starts and finishes, when a command waits for you ("Wants to run: …",
+as its step reads), when a turn stops with an error, and every notification (errors at once). Replies aren't read word by
+word as they stream.
 
 ## Tips for good results
 
