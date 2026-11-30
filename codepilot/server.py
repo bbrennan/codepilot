@@ -36,7 +36,7 @@ from . import (checkpoints, checks, diagnostics, folders, github, gitkeep, gitwo
                notebook_routes, plans, replace, skills, spec_runs, specs, steering, textfile, traces, uploads, verification, version)
 from .agent import Agent, history_events
 from .config import TIER_CHOICES, TIERS, Config
-from .static_files import RevalidatedStaticFiles
+from .static_files import RevalidatedStaticFiles, versioned_links
 from .store import Store
 from .tools import (
     SKIP_DIRS,
@@ -166,6 +166,7 @@ def create_app(cfg: Config, store: Store | None = None, agent: Agent | None = No
 
     async def index(request: Request) -> Response:
         html = (STATIC / "index.html").read_text().replace("__CODEPILOT_TOKEN__", term_token if cfg.terminal else "")
+        html = versioned_links(html, STATIC)  # no stale cached copy can answer a link with a new version
         return HTMLResponse(html, headers={"Cache-Control": "no-store"})
 
     def term_dir(cwd: str | None, sid: str | None) -> Path:

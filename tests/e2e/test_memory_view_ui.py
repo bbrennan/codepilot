@@ -209,9 +209,11 @@ def test_start_up_waits_for_every_script_even_one_that_arrives_late(page, server
     # Memory remembered: setView draws it straight after /api/config answers, and openSession writes the status bar's
     # tokens. A script that arrives after that answer used to be missing ("renderMemory is not defined").
     page.add_init_script("try { localStorage.setItem('cp-view', 'memory') } catch {}")
-    page.route(f"**/static/{script}", held)
+    late = []
+    page.route(f"**/static/{script}?v=*", lambda route: (late.append(route.request.url), held(route)))  # (by version)
     page.goto("/")
     page.locator("#memoryView details.mem-sec[data-sec=notes] #notesBox").wait_for()
+    assert late, f"{script} was never held back: the test would pass without testing anything"
     assert page.locator(".banner.error").count() == 0
     assert "tokens" in page.text_content("#sbTokens")
 
