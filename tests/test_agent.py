@@ -261,6 +261,36 @@ def test_stop_mid_turn_then_continue(cfg, store, repo):
     assert any(e.get("text") == "fresh answer" for e in events)
 
 
+def test_stop_between_tool_result_and_next_reply_stores_stopped_marker(cfg, store, repo):
+    """Cancel arrives while a tool runs; by the time agent.py:867 checks _cancelled after storing
+    the tool results, it's already set. _stopped() must store a _(stopped)_ assistant message so
+    the marker survives a reload."""
+    llm = FakeLLM([
+        [tool_use("t1", "read_file", path="agent/core.py")],
+        [{"text": "this reply should never be stored"}],
+    ])
+    agent = Agent(cfg, store, llm=llm)
+    sess = store.create_session(str(repo), "main")
+
+    # Wrap read_file so it cancels the session while the tool is "running".
+    real_fn = agent.tools["read_file"].fn
+    def cancelling_read(ctx, **kwargs):
+        result = real_fn(ctx, **kwargs)
+        agent.cancel(sess.id)  # stop arrives while this tool executes
+        return result
+    agent.tools["read_file"].fn = cancelling_read
+
+    events = list(agent.chat(sess.id, "read and stop"))
+    assert any(e["type"] == "notice" and e["message"] == "Stopped." for e in events)
+    # The stored messages must include _(stopped)_ so a reload can show it.
+    texts = [b["text"] for m in store.live_messages(sess.id) for b in m["content"] if "text" in b]
+    assert any("_(stopped)_" in t for t in texts), f"no _(stopped)_ in stored messages: {texts}"
+    # history_events must emit it as an assistant event the client can render.
+    evts = history_events(store, sess.id)
+    assert any(e["type"] == "assistant" and "_(stopped)_" in e["text"] for e in evts), \
+        f"no _(stopped)_ assistant event: {[e for e in evts if e['type'] == 'assistant']}"
+
+
 def test_consecutive_user_messages_are_merged(cfg, store, repo):
     llm = FakeLLM([[{"text": "ok"}]])
     agent = Agent(cfg, store, llm=llm)

@@ -871,6 +871,7 @@ class Agent:
             yield from self._remind(session_id, ctx.root, results)
             self.store.add_message(session_id, "user", results)
             if session_id in self._cancelled:
+                self.store.add_message(session_id, "assistant", [{"text": "_(stopped)_"}])
                 yield from self._stopped(session_id)
                 return
             if ctx.root != root_before:
