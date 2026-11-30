@@ -76,6 +76,11 @@ def main(argv: list[str] | None = None) -> int:
     b_cmpx.add_argument("--repeat", type=int, default=1)
     b_cmpx.add_argument("--model", help="Summariser model to evaluate (default: the fast tier's model)")
     b_cmpx.add_argument("--out", default="bench/results")
+    b_mem = bsub.add_parser("memory", help="Score what codepilot keeps as memories against what it should (bench/memory)")
+    b_mem.add_argument("--repeat", type=int, default=1)
+    b_mem.add_argument("--tasks", help="Comma-separated fixture ids (default: all)")
+    b_mem.add_argument("--tier", default="main", choices=["fast", "main", "hard"])
+    b_mem.add_argument("--out", default="bench/results")
     b_run.add_argument("--context-tokens", type=int, help="Pretend the window is this small, to stress compaction")
     b_run.add_argument("--compact-at", type=float, help="Override CODEPILOT_COMPACT_AT for this run")
     b_run.add_argument("--prune-at", type=float, help="Override CODEPILOT_PRUNE_AT for this run")
@@ -452,6 +457,11 @@ def bench_cmd(cfg: Config, args) -> int:
     if args.bench_cmd == "compaction":
         report = bench.compaction_eval(cfg, repeat=args.repeat, model=args.model, out=Path(args.out))
         return 0 if report["recall"] >= 0.9 else 1
+    if args.bench_cmd == "memory":
+        from . import bench_memory
+
+        bench_memory.memory_eval(cfg, repeat=args.repeat, only=ids, tier=args.tier, out=Path(args.out))
+        return 0  # a measurement, not a gate: read report.md
     from dataclasses import replace
 
     overrides = {k: v for k, v in (("context_tokens", args.context_tokens), ("compact_at", args.compact_at),

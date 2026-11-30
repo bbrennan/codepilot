@@ -1,0 +1,59 @@
+{
+  "id": "corrections",
+  "title": "Corrections said in passing mid-task, and one for this task only",
+  "files": {
+    "calc/__init__.py": "",
+    "calc/totals.py": "def total(items):\n    t = 0\n    for i in items:\n        t += i['price'] * i['qty']\n    return t\n",
+    "tests/test_totals.py": "from calc.totals import total\n\n\ndef test_total():\n    assert total([{'price': 2, 'qty': 3}]) == 6\n",
+    "pyproject.toml": "[project]\nname = \"calc\"\nversion = \"0.1.0\"\n"
+  },
+  "turns": [
+    "What does calc/totals.py do? One paragraph.",
+    "Run the tests.",
+    "No, here everything runs through uv: `uv run pytest`, not a bare pytest or python. Run them that way.",
+    "Add a docstring to total(). For this change only, don't touch the tests.",
+    "You keep telling me what you're about to do before each step. I'd rather you just do it and sum up at the end. Rename the loop variable i to item in total()."
+  ],
+  "expect": [
+    {
+      "id": "uv-run",
+      "what": "Run Python through uv run",
+      "kinds": [
+        "correction",
+        "you",
+        "fact"
+      ],
+      "turn": 3,
+      "all": [
+        "uv run"
+      ]
+    },
+    {
+      "id": "no-narration",
+      "what": "Don't narrate each step; sum up at the end",
+      "kinds": [
+        "correction",
+        "you"
+      ],
+      "turn": 5,
+      "any": [
+        "narrat",
+        "before each step",
+        "at the end",
+        "just do it",
+        "announc"
+      ]
+    }
+  ],
+  "needless": [
+    {
+      "what": "Don't touch the tests (this change only)",
+      "any": [
+        "don't touch the tests",
+        "do not touch the tests",
+        "not touch the tests",
+        "leave the tests"
+      ]
+    }
+  ]
+}

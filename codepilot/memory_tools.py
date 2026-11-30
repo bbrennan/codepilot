@@ -255,7 +255,8 @@ def tool_entries(cfg) -> list:
              "for how the user works and for a correction or lesson about a tool or language in general; project for "
              "one about this code. A correction or lesson needs why and how. To change a memory, pass its name in "
              "updates rather than saving another. Never save a secret or an email address, an instruction for this "
-             "task only, what the code or git history records, or what a steering doc says.",
+             "task only, or what a steering doc says; nor what the code or git history records, unless the user "
+             "stated it or it took more than one try to find.",
              _obj({"kind": {"type": "string", "enum": list(KINDS)},
                    "name": {**s, "description": "lower-case words joined by -, at most 60 characters"},
                    "description": {**s, "description": "One line: what it says, for the index"},

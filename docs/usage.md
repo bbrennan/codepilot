@@ -677,8 +677,11 @@ A session isn't a series of one-off prompts. It remembers in four layers:
    preference, and a fact, lesson or pointer when it will matter later. You can also ask ("remember that the e2e
    tests need `make e2e-setup` once", "forget that", "that's wrong, it's…"). It updates a memory that says nearly the
    same thing instead of adding another, asks you when a new one contradicts one it has, and never saves secrets or
-   email addresses (they're refused, saying what matched), an instruction for the task at hand, what the code or git
-   already records, or what a steering doc says. Every change and removal keeps the version before it in
+   email addresses (they're refused, saying what matched), an instruction for the task at hand, or what a steering doc
+   says. What the code or git already records it saves only when you stated it or it took more than one try to find.
+   When your message reads like a lasting correction ("always", "never", "don't", "stop", "from now on", "in this
+   repo", and not a question), that turn's context reminds codepilot to save it now if it holds beyond the task; when
+   it states a fact ("for context", "FYI", "heads up", "note that"), to keep it if it will matter in a later session. Every change and removal keeps the version before it in
    `.history/`, so Undo restores it exactly.
 
    At the start of a session codepilot is given memories about you and corrections in full, and a one-line index of
@@ -716,7 +719,9 @@ A session isn't a series of one-off prompts. It remembers in four layers:
 
    **Learning at the moments that teach.** After a moment that usually teaches something, the result of the step
    that marked it ends with one sentence asking codepilot to consider saving a lesson or a fact ("otherwise carry
-   on"): a spec task marked done (the last one ends a spec run), tests passing after they failed in the same turn, a
+   on"); after something works that had failed, a sentence before the result asks it to save what it learned about
+   this project on the way (how its code, a library or a tool behaves, the cause, the fix) as a lesson, unless it is
+   general knowledge: a spec task marked done (the last one ends a spec run), tests passing after they failed in the same turn, a
    command working after the same program failed in the same turn, and Verify passing after it failed in the
    session. At most once a turn, never with memory Off, and it costs no extra model call. **Reflect on this session**
    in the Memory view, or `/reflect`, asks codepilot to look back over the whole session and keep at most five. When a

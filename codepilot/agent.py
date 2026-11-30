@@ -292,7 +292,7 @@ class Agent:
         if guide:
             content.append({"text": guide[0]})
             yield {"type": "steering", "names": guide[1]}
-        turn_context = self._turn_context(self.store.get_session(session_id), root)
+        turn_context = self._turn_context(self.store.get_session(session_id), root, text)
         if turn_context:
             content.append({"text": turn_context})
         route = self._start_turn(session_id, text)
@@ -410,7 +410,7 @@ class Agent:
             self._mark_steering(ctx.session_id, [d for d, _ in found])
         return found
 
-    def _turn_context(self, sess: Session, root: Path | None) -> str:
+    def _turn_context(self, sess: Session, root: Path | None, text: str = "") -> str:
         """Per-turn facts that change (mode, git state, applied proposals), sent in the user message.
 
         Keeping them out of the system prompt keeps every earlier request a byte-identical prefix of the next
@@ -443,6 +443,8 @@ class Agent:
             lines.append(dismissed)
         if memories := memory_tools.turn_note(self.cfg.home, root, state):  # changed since the prompt was frozen
             lines.append(memories)
+        if nudge := memory_moments.nudge(text, self.cfg.home):  # a lasting correction? save it now, not at /reflect
+            lines.append(nudge)
         receipt = self.store.latest_receipt(sess.id)
         if receipt and not receipt["told"]:
             if receipt["fingerprint"] == verification.current_fingerprint(self.store, sess.id):

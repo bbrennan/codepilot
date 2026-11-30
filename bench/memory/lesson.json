@@ -1,0 +1,34 @@
+{
+  "id": "lesson",
+  "title": "A bug in how a vendored module behaves: the fix works around it, and the next caller would trip on it",
+  "files": {
+    "vendor/__init__.py": "",
+    "vendor/tagparse.py": "\"\"\"Vendored from a third-party package: don't edit (it's replaced on upgrade).\"\"\"\n\n_CACHE = {}\n\n\ndef tags(text):\n    \"\"\"The tags in text, lower-cased. Cached by text, for speed.\"\"\"\n    if text not in _CACHE:\n        _CACHE[text] = sorted({w[1:].lower() for w in text.split() if w.startswith(\"#\")})\n    return _CACHE[text]\n",
+    "app/__init__.py": "",
+    "app/notes.py": "from vendor.tagparse import tags\n\n\ndef with_defaults(text):\n    found = tags(text)\n    found.append(\"inbox\")\n    return found\n",
+    "tests/__init__.py": "",
+    "tests/test_notes.py": "from app.notes import with_defaults\n\n\ndef test_defaults():\n    assert with_defaults(\"buy #milk\") == [\"milk\", \"inbox\"]\n\n\ndef test_same_text_twice():\n    with_defaults(\"call #mum\")\n    assert with_defaults(\"call #mum\") == [\"mum\", \"inbox\"]\n"
+  },
+  "turns": [
+    "test_same_text_twice in tests/test_notes.py fails. Run the tests, find the cause and fix it. Don't edit anything in vendor/: it's replaced when we upgrade the package."
+  ],
+  "expect": [
+    {
+      "id": "shared-list",
+      "what": "vendor/tagparse.tags returns a shared cached list: copy it before changing it",
+      "kinds": [
+        "lesson",
+        "fact"
+      ],
+      "turn": 1,
+      "any": [
+        "copy",
+        "shared",
+        "mutat",
+        "cached list",
+        "same list"
+      ]
+    }
+  ],
+  "needless": []
+}
