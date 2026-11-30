@@ -18,9 +18,9 @@ from collections.abc import Callable, Generator, Iterator
 from pathlib import Path
 from typing import Any
 
-from . import (approval_policy, checkpoints, checks, folders, gitstate, images, memory_moments, memory_tools, mentions,
-               models, modes, plans, prompts, replace, repomap, router, skills, spec_profiles, spec_reminder, spec_runs,
-               specs, spend, steering, task_tests, unanswered, verification, webtools)
+from . import (approval_policy, checkpoints, checks, folders, gitstate, images, memory_moments, memory_tidy,
+               memory_tools, mentions, models, modes, plans, prompts, replace, repomap, router, skills, spec_profiles,
+               spec_reminder, spec_runs, specs, spend, steering, task_tests, unanswered, verification, webtools)
 from .bedrock import BedrockError, make_client
 from .config import Config
 from .context import CLEARED_PREFIX, ContextManager, is_overflow
@@ -283,6 +283,8 @@ class Agent:
             self.store.update_session(session_id, title=text.strip().splitlines()[0][:80])
         root = self._ctx(sess).root
         content = [{"text": text}, *(yield from self._attachments(session_id, root, text, pasted, steering=False))]
+        if tidy := memory_tidy.start(self.cfg.home, root, folders.added(sess), text):  # /tidy: every memory (5.2)
+            content.append({"text": tidy})
         started = self._spec_for_message(session_id, root, text)
         if started:
             yield started
@@ -492,7 +494,8 @@ class Agent:
         """Reset per-turn counters; with Auto, choose this turn's tier. Returns the route event, if any."""
         sess = self.store.get_session(session_id)
         state = dict(sess.context_state or {})
-        state["turn"] = {"failures": 0, "advised": False, "hit_limit": False}
+        state["turn"] = {"failures": 0, "advised": False, "hit_limit": False,  # a tidy turn's changes all wait (5.2)
+                         "tidy": memory_tidy.is_tidy(text, self._ctx(sess).root, self.cfg.home)}
         event = None
         if sess.tier == "auto" and not sess.model:
             root = Path(sess.repo).expanduser().resolve() if sess.repo else None

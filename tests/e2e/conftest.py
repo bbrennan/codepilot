@@ -81,6 +81,11 @@ MEMORY_CALLS = {
     "forget fact": ("forget", {"name": "db-port", "reason": "the user said it's wrong"}),
     "read memory": ("read_memory", {"name": "db-port"}),
 }
+# A tidy turn (/tidy): it merges test-port into db-port, one call a reply; each waits for the user to accept it.
+TIDY_CALLS = [
+    {"name": "remember", "input": {**FACT, "text": "Postgres listens on 5433; the tests use 5434.", "updates": "db-port"}},
+    {"name": "forget", "input": {"name": "test-port", "reason": "merged into db-port"}},
+]
 
 
 # Spec tasks by title: the work its turn does, before it marks the task done.
@@ -132,6 +137,8 @@ class ScriptedLLM:
         elif "plan and work" in turn_text and (k := _replies_this_turn(messages)) < len(PLAN_WORK):
             time.sleep(1.5 if k == len(PLAN_WORK) - 1 else 0)
             content = [{"toolUse": {"toolUseId": f"t{n}", **copy.deepcopy(PLAN_WORK[k])}}]
+        elif '<skill name="tidy">' in turn_text and (k := _replies_this_turn(messages)) < len(TIDY_CALLS):
+            content = [{"toolUse": {"toolUseId": f"t{n}", **copy.deepcopy(TIDY_CALLS[k])}}]
         elif (work := _task_work(turn_text)) and (k := _replies_this_turn(messages)) < len(work):
             if "slowly" in turn_text.split("<turn_context>")[0] and k == len(work) - 1:
                 time.sleep(1)  # (a while before it marks the task done)

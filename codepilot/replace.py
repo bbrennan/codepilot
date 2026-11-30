@@ -209,6 +209,7 @@ def search(ctx: ToolContext, q: Query, glob: str = "", limit: int = 300,
 MAX_FILES = 200  # more files than this with matches: narrow the search first
 MAX_BYTES = 1 << 20  # a file larger than this is skipped (each change keeps the whole file twice)
 GROUP = re.compile(r"\$([1-9])")
+LABEL_START = 'Replace "'  # how a replacement's reason starts (label), so it is told apart from your other changes
 
 
 def template(q: Query, pattern: re.Pattern, replacement: str) -> Callable[[re.Match], str]:
@@ -325,12 +326,18 @@ def label(q: Query, replacement: str) -> str:
     """What the change says it is, in the Review tab and the Changes view: the replacement, and the switches on."""
     on = [name for name, flag in (("regular expression", q.regex), ("match case", q.case), ("whole word", q.word))
           if flag]
-    return f'Replace "{q.text}" with "{replacement}"' + (f" ({', '.join(on)})" if on else "")
+    return f'{LABEL_START}{q.text}" with "{replacement}"' + (f" ({', '.join(on)})" if on else "")
+
+
+def is_replacement(p: Proposal) -> bool:
+    """A change made by a replace preview, not by codepilot or by another of yours (Promote's steering doc)."""
+    return p.source == "user" and p.reason.startswith(LABEL_START)
 
 
 def superseded_by_preview(store: Store, sid: str) -> list[int]:
-    """A new preview replaces every change an earlier one left waiting (not codepilot's): it is what you want now."""
-    old = [p.id for p in store.list_proposals(sid) if p.status == "pending" and p.source == "user"]
+    """A new preview replaces every change an earlier one left waiting (yours from a replace, not codepilot's or a
+    promotion): it is what you want now."""
+    old = [p.id for p in store.list_proposals(sid) if p.status == "pending" and is_replacement(p)]
     for pid in old:
         store.set_proposal_status(pid, "superseded")
     return old
@@ -351,4 +358,6 @@ def outcome_note(p: Proposal) -> str | None:
     needs: it reads a file before changing it, and a change made against an old version fails cleanly."""
     if p.status != "applied":
         return None
+    if p.old_text == "":  # a new file (Promote's steering doc): a replacement always has the file it changed
+        return f"The user created {p.path} themselves (change #{p.id}: {p.reason})."
     return f"The user replaced text in {p.path} themselves (change #{p.id}: {p.reason})."

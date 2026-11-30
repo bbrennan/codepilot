@@ -233,6 +233,9 @@ def _write(path: Path, data: bytes) -> None:
     os.replace(tmp, path)
 
 
+write_atomic = _write  # (memory_promote.py records its promotions the same way)
+
+
 class Memories:
     """The memories a session can see: global ones, and its main folder's (`root`). `folders` are all the session's
     folders, for checking the paths a memory names. `clock` gives the time (tests fix it)."""
@@ -510,7 +513,17 @@ class Memories:
         mem = replace(mem, session=session or mem.session)
         self.check(replace(mem, name=mem.name.strip(), description=mem.description.strip(), text=mem.text.strip()))
         self.dir(mem.scope)  # a project memory needs a folder
-        entry = {"id": secrets.token_hex(8), "status": "waiting", "updates": updates.strip(),
+        return self._wait(mem, updates=updates.strip())
+
+    def propose_forget(self, name: str, scope: str | None = None, *, reason: str = "", session: str = "") -> dict:
+        """A memory to forget once the user accepts it (a tidy turn's removal, 5.2): Keep forgets it, with Undo."""
+        mem = self.get(name.strip(), scope)
+        if mem is None:
+            raise MemoryRefused(f"there is no memory named {name!r}")
+        return self._wait(replace(mem, session=session or mem.session), action="forget", reason=reason.strip())
+
+    def _wait(self, mem: Memory, **extra) -> dict:
+        entry = {"id": secrets.token_hex(8), "status": "waiting", "action": "save", "updates": "", **extra,
                  "folder": Store.folder_key(str(self.root)) if mem.scope == "project" else "",
                  "memory": {k: v for k, v in mem.public().items() if k not in ("path", "error")},
                  "at": self.clock().isoformat(timespec="seconds"), "seq": time.time_ns()}  # (two in one second)
@@ -553,7 +566,10 @@ class Memories:
             if entry.get("status") != "waiting":
                 raise MemoryRefused(f"that memory was already {entry.get('status')}")
             fields = {k: v for k, v in entry["memory"].items() if k in Memory.__dataclass_fields__}
-            change = self.save(Memory(**fields), updates=entry.get("updates", ""))
+            if entry.get("action") == "forget":
+                change = self.forget(fields["name"], fields["scope"])
+            else:
+                change = self.save(Memory(**fields), updates=entry.get("updates", ""))
             self._settle(pid, "kept", change=change.id)
             return change
 
