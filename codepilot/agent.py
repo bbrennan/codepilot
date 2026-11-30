@@ -1179,6 +1179,8 @@ def _order_results(order: list[str], results: list[dict]) -> list[dict]:
 def history_events(store: Store, session_id: str) -> list[dict]:
     """Rebuild UI events from stored messages (including archived ones) to redraw a session."""
     home = store.home
+    sess = store.get_session(session_id)
+    root, state = (Path(sess.repo).expanduser().resolve() if sess.repo else None), sess.context_state or {}
     events: list[dict] = []
     names: dict[str, str] = {}
     plan = plans.Tracker(plans.dismissed_ids(store, session_id))  # the same lifecycle as live
@@ -1251,6 +1253,7 @@ def history_events(store: Store, session_id: str) -> list[dict]:
                 if pics:
                     event["images"] = pics
                 events.append(event)
+                events += memory_tools.replay(home, root, state, tu["toolUseId"])  # its "Remembered: …" line
                 ref = re.match(r"(?:Proposed|Applied) change #(\d+)", out) \
                     if tu["name"] in ("propose_edit", "edit_notebook") else None
                 if ref:  # redraw the change where it was proposed, with its current status

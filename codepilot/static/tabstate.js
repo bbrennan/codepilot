@@ -31,7 +31,7 @@ const TAB_KINDS = {
 
 function tabRecord(tab, unsafe) {
   const kind = TAB_KINDS[tab.kind];
-  const fields = kind && !tab.global && !tab.readonly ? kind.record(tab) : null;
+  const fields = kind && !tab.global && !tab.outside && !tab.readonly ? kind.record(tab) : null; // (a memory's: memories.js)
   if (!fields) return null;
   const rec = { id: tab.id, kind: tab.kind, ...fields };
   if (rec.draft != null && rec.draft.length > TABS_MAX_DRAFT) { delete rec.draft; delete rec.baseMtime; unsafe.add(tab.id); }

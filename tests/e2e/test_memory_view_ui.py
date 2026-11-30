@@ -2,9 +2,8 @@
 which are open; at first the things you act on are open and the long lists are folded, each with a count; paths wrap
 inside the sidebar. Asserted on state, focus and rectangles, never a font's width.
 
-Already met before this task, and covered where it was built: the notes path is shown with `~`
-(test_copy_ui.py::test_the_memory_view_is_compact_and_nothing_is_cut_off) and wraps inside the sidebar
-(test_copy_ui.py::test_a_long_notes_path_wraps_inside_the_sidebar)."""
+The Memories section, which replaced the workspace notes (spec workspace-memory, task 3), is tested in
+test_memory_ui.py; here it is one more section that folds."""
 
 import json
 import time
@@ -12,8 +11,8 @@ import time
 import pytest
 from uihelpers import open_app
 
-SECTIONS = ["memory", "summary", "notes", "allow", "usage", "checks", "modes", "skills", "steering"]
-OPEN_AT_FIRST = ["memory", "summary", "notes", "allow", "usage"]
+SECTIONS = ["memory", "summary", "memories", "allow", "usage", "checks", "modes", "skills", "steering"]
+OPEN_AT_FIRST = ["memory", "summary", "memories", "allow", "usage"]
 KEY = "cp-memory-open"
 RULES = [{"tool": "run_command", "prefix": "ls"}, {"tool": "run_command", "prefix": "python -m platform"}]
 OPENED = "() => [...document.querySelectorAll('#memoryView details.mem-sec')].filter((d) => d.open).map((d) => d.dataset.sec)"
@@ -76,7 +75,8 @@ def test_at_first_what_you_act_on_is_open_and_the_lists_are_folded_with_counts(p
     assert count(page, "skills") == str(len(info["skills"])) and len(info["skills"]) > 1
     assert count(page, "allow") == "2"
     assert count(page, "memory").endswith("%")
-    assert [count(page, k) for k in ("summary", "notes", "usage")] == [None, None, None]
+    assert [count(page, k) for k in ("summary", "usage")] == [None, None]
+    page.wait_for_function("() => document.querySelector('[data-sec=memories] .mem-count')?.textContent === '0'")
     # Steering counts the always-on docs, as the Steering view lists them (it also finds the user's own ~/.kiro ones).
     page.evaluate("setView('steering')")
     page.locator("#steeringView .row.steer").first.wait_for()
@@ -89,7 +89,7 @@ def test_at_first_what_you_act_on_is_open_and_the_lists_are_folded_with_counts(p
 def test_a_fold_is_remembered_after_a_reload(page, server, session):
     open_app(page)
     open_memory(page)
-    toggle(page, "notes")
+    toggle(page, "memories")
     toggle(page, "modes")
     page.wait_for_function(f"() => ({STORED})()?.includes('modes')")
     assert json.loads(page.evaluate(STORED)) == ["memory", "summary", "allow", "usage", "modes"]
@@ -108,7 +108,7 @@ def test_folding_works_by_keyboard(page, server, session):
     assert page.evaluate("() => document.activeElement.parentElement.dataset.sec") == "skills"
 
 
-@pytest.mark.parametrize("stored", ['"notes"', '{"notes": true}', "not json", '["notes", "gone"]', "[1, 2]", "null"])
+@pytest.mark.parametrize("stored", ['"notes"', '{"notes": true}', "not json", '["memories", "gone"]', "[1, 2]", "null"])
 def test_a_stored_value_that_isnt_a_list_of_sections_falls_back_to_the_first_use_state(page, server, session, stored):
     page.add_init_script(f"localStorage.setItem('{KEY}', {json.dumps(stored)})")
     open_app(page)
@@ -142,7 +142,7 @@ def test_a_redraw_keeps_the_folds_the_scroll_and_the_focused_heading(page, serve
     open_memory(page)
     for key in ("modes", "skills", "checks", "steering"):
         toggle(page, key)
-    toggle(page, "notes")
+    toggle(page, "memories")
     want = ["memory", "summary", "allow", "usage", "checks", "modes", "skills", "steering"]
     stored = json.dumps(want, separators=(",", ":"))
     page.wait_for_function(f"(s) => ({STORED})() === s", arg=stored)  # (each toggle event comes a task after its click)
@@ -182,18 +182,18 @@ def test_a_fold_made_just_before_a_redraw_is_kept(page, server, session):
     page.evaluate("() => { document.querySelector('[data-sec=summary] > summary').click(); renderMemory(); }")
     page.wait_for_timeout(200)
     assert "summary" not in opened(page)
-    assert json.loads(page.evaluate(STORED)) == ["memory", "notes", "allow", "usage"]
+    assert json.loads(page.evaluate(STORED)) == ["memory", "memories", "allow", "usage"]
 
 
-def test_an_unsaved_note_survives_a_fold_and_a_redraw(page, server, session):
+def test_a_search_survives_a_fold_and_a_redraw(page, server, session):
     open_app(page)
     open_memory(page)
-    page.locator("#notesBox").fill("- the db needs make db-up")
-    toggle(page, "notes")
-    toggle(page, "notes")
+    page.locator("#memSearch").fill("make db-up")
+    toggle(page, "memories")
+    toggle(page, "memories")
     taint(page)
     page.locator("#memoryView .group-head", has_text="Always allowed").wait_for()
-    assert page.input_value("#notesBox") == "- the db needs make db-up"
+    assert page.input_value("#memSearch") == "make db-up"
 
 
 # -- start-up: Memory remembered, and its script late ---------------------------------------------------------------
@@ -212,7 +212,7 @@ def test_start_up_waits_for_every_script_even_one_that_arrives_late(page, server
     late = []
     page.route(f"**/static/{script}?v=*", lambda route: (late.append(route.request.url), held(route)))  # (by version)
     page.goto("/")
-    page.locator("#memoryView details.mem-sec[data-sec=notes] #notesBox").wait_for()
+    page.locator("#memoryView details.mem-sec[data-sec=memories] #memList .mem-mode").wait_for()
     assert late, f"{script} was never held back: the test would pass without testing anything"
     assert page.locator(".banner.error").count() == 0
     assert "tokens" in page.text_content("#sbTokens")

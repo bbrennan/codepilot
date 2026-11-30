@@ -74,8 +74,7 @@ def test_full_flow(client_and_llm, repo):
     ws = client.get(f"/api/sessions/{sess['id']}/workspace").json()
     assert "code-review" in {s["name"] for s in ws["skills"]}
 
-    notes = client.put(f"/api/sessions/{sess['id']}/notes", json={"notes": "- uses uv\n"}, headers=H).json()
-    assert notes["notes"] == "- uses uv\n"
+    assert client.get(f"/api/sessions/{sess['id']}/memory").json()["memories"] == []
 
 
 def test_post_without_header_is_rejected(client_and_llm, repo):

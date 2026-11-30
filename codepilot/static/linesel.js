@@ -90,7 +90,7 @@ document.addEventListener("keydown", (e) => {
 function selectionRef() {
   const tab = linesTab(), sel = tab?.sel;
   if (!tab) return notebookRef(); // notebookview.js: a notebook's picked cells (":4", ":3-5")
-  if (!sel || tab.global || tab.readonly) return null;
+  if (!sel || tab.global || tab.outside || tab.readonly) return null;
   return { path: tab.path, lines: `:${sel.a}${sel.b !== sel.a ? "-" + sel.b : ""}` };
 }
 

@@ -48,10 +48,9 @@ def test_remember_saves_the_memory_and_says_what_and_where(tools, ctx, cfg, repo
     assert not err and out.startswith("Remembered (lesson, everywhere): tmp-path-per-test")
     got = mems(cfg, repo).get("tmp-path-per-test")
     assert (got.kind, got.scope, got.why, got.session) == ("lesson", "everywhere", LESSON["why"], ctx.session_id)
-    assert events == [{"type": "memory", "action": "saved", "memory": events[0]["memory"],
-                       "change": events[0]["change"]}]
+    assert [(e["type"], e["action"], e["status"]) for e in events] == [("memory", "saved", "done")]
     assert events[0]["memory"]["name"] == "tmp-path-per-test" and events[0]["memory"]["scope"] == "everywhere"
-    assert events[0]["change"]["action"] == "saved"
+    assert events[0]["change"]["action"] == "saved" and events[0]["change"]["id"]  # Undo names it; the steps stay here
 
 
 def test_remember_with_updates_changes_that_memory_and_says_which(tools, ctx, cfg, repo):
@@ -107,7 +106,7 @@ def test_read_memory_gives_the_whole_memory_and_marks_it_used(tools, ctx, cfg, r
     for part in ("tmp-path-per-test (lesson, everywhere", LESSON["text"], LESSON["why"], LESSON["how"]):
         assert part in out
     assert "2000-01-01" not in path.read_text()
-    assert events == [{"type": "memory", "action": "read", "memory": events[0]["memory"]}]
+    assert [(e["type"], e["action"]) for e in events] == [("memory", "read")] and "change" not in events[0]
 
 
 def test_read_memory_of_an_unknown_name_says_so(tools, ctx):
@@ -133,7 +132,7 @@ def test_forget_removes_it_with_a_change_that_undoes_exactly(tools, ctx, cfg, re
     assert mems(cfg, repo).get("tmp-path-per-test") is None
     event = events[-1]
     assert (event["action"], event["reason"]) == ("forgotten", "the user said it's wrong")
-    mems(cfg, repo).undo(memory.Change.from_dict(event["change"]))
+    mems(cfg, repo).undo_id(event["change"]["id"])
     assert mems(cfg, repo).get("tmp-path-per-test").path.read_bytes() == before
 
 
@@ -308,3 +307,68 @@ def test_memory_switched_off_or_on_mid_session_is_told_in_the_turn_context(cfg, 
     list(agent.chat(sess.id, "three"))
     assert "Memory is now on" in llm.calls[2]["messages"][-1]["content"][-1]["text"]
     assert llm.calls[0]["system"] == llm.calls[2]["system"]
+
+
+# -- task 3: Ask first, and each memory line drawn again after a reload with what became of it ------------------------
+
+from codepilot.agent import history_events  # noqa: E402
+
+
+def test_with_ask_first_remember_waits_for_the_user_and_saves_nothing(tools, ctx, cfg, repo):
+    memory.set_settings(cfg.home, mode="ask")
+    out, err, events = run(tools, ctx, "remember", **LESSON)
+    assert not err and "Waiting for the user" in out
+    assert mems(cfg, repo).get("tmp-path-per-test") is None
+    assert events[-1]["action"] == "pending" and events[-1]["pending"]
+    assert [p["id"] for p in mems(cfg, repo).pending()] == [events[-1]["pending"]]
+
+
+def test_with_ask_first_a_refusal_is_said_at_once(tools, ctx, cfg):
+    memory.set_settings(cfg.home, mode="ask")
+    out, err, _ = run(tools, ctx, "remember", **{**LESSON, "text": "mail a@b.co"})
+    assert err and "email" in out
+
+
+def _turn(cfg, store, repo, *calls):
+    llm = FakeLLM([[call(f"m{i}", tool, inp)] for i, (tool, inp) in enumerate(calls)] + [[{"text": "Done."}]])
+    sess = store.create_session(str(repo), "main")
+    list(Agent(cfg, store, llm=llm).chat(sess.id, "go"))
+    return sess.id
+
+
+def _memory_events(store, sid):
+    return [e for e in history_events(store, sid) if e["type"] == "memory"]
+
+
+def test_a_reload_draws_each_memory_line_after_its_step(cfg, store, repo):
+    sid = _turn(cfg, store, repo, ("remember", LESSON), ("read_memory", {"name": "tmp-path-per-test"}))
+    events = history_events(store, sid)
+    kinds = [(e["type"], e.get("action")) for e in events if e["type"] in ("tool_result", "memory")]
+    assert kinds == [("tool_result", None), ("memory", "saved"), ("tool_result", None), ("memory", "read")]
+    saved = _memory_events(store, sid)[0]
+    assert saved["memory"]["name"] == "tmp-path-per-test" and saved["change"]["id"] and saved["status"] == "done"
+
+
+def test_a_reload_shows_an_undone_change_as_undone(cfg, store, repo):
+    sid = _turn(cfg, store, repo, ("remember", LESSON))
+    change = _memory_events(store, sid)[0]["change"]["id"]
+    mems(cfg, repo).undo_id(change)
+    assert _memory_events(store, sid)[0]["status"] == "undone"
+
+
+def test_a_reload_shows_a_memory_forgotten_since_as_gone(cfg, store, repo):
+    sid = _turn(cfg, store, repo, ("remember", LESSON))
+    mems(cfg, repo).forget("tmp-path-per-test")
+    assert _memory_events(store, sid)[0]["status"] == "gone"
+
+
+def test_a_reload_shows_what_became_of_a_waiting_memory(cfg, store, repo):
+    memory.set_settings(cfg.home, mode="ask")
+    sid = _turn(cfg, store, repo, ("remember", LESSON), ("remember", {**LESSON, "name": "second-one"}))
+    first, second = _memory_events(store, sid)
+    assert first["status"] == second["status"] == "waiting"
+    mems(cfg, repo).keep(first["pending"])
+    mems(cfg, repo).discard(second["pending"])
+    first, second = _memory_events(store, sid)
+    assert (first["status"], second["status"]) == ("kept", "discarded")
+    assert first["change"]["id"]  # Undo after Keep

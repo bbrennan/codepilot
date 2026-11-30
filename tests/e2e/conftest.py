@@ -67,6 +67,22 @@ PLAN_WORK = [
 ]
 
 
+# Memory tools (spec workspace-memory), by what the user typed: one call, then "Done." when its result comes back.
+LESSON = {"kind": "lesson", "name": "tmp-path-per-test", "scope": "everywhere",
+          "description": "pytest's tmp_path is per test", "text": "Each test gets its own tmp_path.",
+          "why": "A shared folder leaked state between tests.", "how": "Build fixtures from tmp_path."}
+FACT = {"kind": "fact", "name": "db-port", "scope": "project", "description": "The database port",
+        "text": "Postgres listens on 5433 here."}
+MEMORY_CALLS = {
+    "remember lesson": ("remember", LESSON),
+    "remember fact": ("remember", FACT),
+    "remember secret": ("remember", {**FACT, "name": "ops-mail", "text": "Mail ops@example.com when it fails."}),
+    "update fact": ("remember", {**FACT, "text": "Postgres listens on 5434 now.", "updates": "db-port"}),
+    "forget fact": ("forget", {"name": "db-port", "reason": "the user said it's wrong"}),
+    "read memory": ("read_memory", {"name": "db-port"}),
+}
+
+
 # Spec tasks by title: the work its turn does, before it marks the task done.
 TASK_WORK = {
     "read first": [_read("agent/core.py"), {"name": "run_tests", "input": {}}],
@@ -144,6 +160,10 @@ class ScriptedLLM:
         elif user_text.strip().startswith("plan ") and user_text.split()[1] in PLANS:  # a checklist through its life
             content = [{"toolUse": {"toolUseId": f"t{n}", "name": "update_plan",
                                     "input": {"items": PLANS[user_text.split()[1]]}}}]
+        elif (said := next((k for k in MEMORY_CALLS if user_text.strip() == k), None)) and \
+                not any("toolResult" in b for b in last):
+            tool, inp = MEMORY_CALLS[said]
+            content = [{"toolUse": {"toolUseId": f"t{n}", "name": tool, "input": copy.deepcopy(inp)}}]
         elif "add a dependency" in user_text:
             content = [{"toolUse": {"toolUseId": f"t{n}", "name": "propose_edit", "input": {
                 "path": "requirements.txt", "old_text": "", "new_text": "reqeusts\n", "reason": "needs http"}}}]

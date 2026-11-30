@@ -70,6 +70,11 @@ exists before relying on it".
   3,000 tokens, counted as `context.py` estimates a request before a reply calibrates it (a third of a token per
   character).
 - `mark_used(name)`: sets `used` to today by changing only that line, with no history (5.4).
+- (Task 3.) Every change gets an id and is recorded in `.changes/<id>.json`; `undo_id(id)` undoes it once.
+  `propose`, `pending`, `keep` and `discard`: Ask first's waiting memories, in `.pending/<id>.json`, checked when
+  proposed and again when kept, each keeping what became of it (`kept` with its change, or `discarded`); a project's
+  are seen only in that folder. `write_file(name, scope, content, base_mtime)`: a memory's file saved from the editor,
+  with history, refused with `Conflict` if it changed on disk since it was opened.
 - `import_notes(notes_path)`: each line of the folder's notes file (`store.notes_path`) becomes a `fact` with a name
   made from its first six words (`name_from`, `free_name` for a clash), and the notes file is renamed to
   `<name>.imported.md` (`.imported-2.md` and so on if that is taken) (1.6). Headings, blank lines and lines already kept
@@ -136,30 +141,51 @@ exists before relying on it".
   `.pending/`, whatever the setting: they were picked without the conversation going on, so you choose. Handoff gets
   them through the same summary.
 
-## 4. Server wiring (`server.py`)
+## 4. Server wiring (`server.py`, routed to `codepilot/memory_routes.py`)
 
-- `GET /api/sessions/{sid}/memory` → `{mode, memories: [...], pending: [...], left_out, tidy_due}`: the global
-  memories and the session's main folder's.
-- `POST /api/sessions/{sid}/memory` `{action: "add" | "edit" | "move" | "forget" | "undo" | "keep" | "discard" | "promote",
-  ...}` → the change and the new list. Promote proposes the steering doc through the code `propose_edit` uses, as a
-  new file, with `source="user"`, so it is reviewed like any change; the memory is forgotten when that proposal is
-  applied (6.1). For a global memory the doc goes to `~/.codepilot/steering/` through the global steering endpoint
-  the Steering view already uses (6.2).
+The endpoints live in `memory_routes.py` (new), as the notebook's live in `notebook_routes.py`; `server.py` routes
+them through one small wrapper (a refusal is a 400 with why, an unknown session a 404, file work in a worker thread).
+They don't need a folder: without one a session sees its global memories only.
+
+- `GET /api/sessions/{sid}/memory` → `{mode, memories: [...], pending: [...], left_out, project}`: the global
+  memories and the session's main folder's, each with its `stale` paths and any `error`, never its path. Asking for
+  the list imports the folder's notes file first, so a folder opened here before any turn still gets them (1.6).
+  (`tidy_due` comes with task 5.)
+- `POST /api/sessions/{sid}/memory` `{action: "add" | "move" | "forget" | "undo" | "keep" | "discard", ...}` → the
+  change (its id, for Undo) and the new list. There is no `edit` action: Edit opens the memory's file in the editor
+  (below). Undo names a change by its id: each change is recorded in `~/.codepilot/memory/.changes/<id>.json` with
+  whether it was undone, so Undo runs once and a page never sends a file's path. Promote comes with task 5: it
+  proposes the steering doc through the code `propose_edit` uses, as a new file, with `source="user"`, so it is
+  reviewed like any change; the memory is forgotten when that proposal is applied (6.1). For a global memory the doc
+  goes to `~/.codepilot/steering/` through the global steering endpoint the Steering view already uses (6.2).
+- `GET /api/sessions/{sid}/memory/file?scope=&name=` and `PUT` `{scope, name, content, base_mtime, force}`: a memory's
+  file for Show and Edit, as `/api/steering/global` serves a global steering doc. A save keeps the version before in
+  history (Undo names its change), and answers 409 if the file changed since it was opened.
 - `PUT /api/memory/settings` `{mode}`.
-- `POST /api/sessions/{sid}/memory/tidy` starts a turn with a fixed request. During a tidy turn every `remember` and
-  `forget` goes to `.pending/` whatever the setting, so the list is reviewed one by one (5.2).
-- The same request checks as the other endpoints that write. The `notes` endpoint stays, for the import.
+- `POST /api/sessions/{sid}/memory/tidy` (task 5) starts a turn with a fixed request. During a tidy turn every
+  `remember` and `forget` goes to `.pending/` whatever the setting, so the list is reviewed one by one (5.2).
+- The same request checks as the other endpoints that write (the `X-Codepilot` header, JSON bodies, the fuzz sweep).
+- **The `notes` endpoint is removed, with `store.read_notes`.** Its readers were the Memory view's notes box (with
+  its draft) and the `/remember` slash command; the box became the Memories section and `/remember` opens Add memory
+  filled in, so nothing calls it. A notes file written by hand is still imported (when a prompt is built and when the
+  list is asked for). (The spec said the endpoint stays "for the import"; the import never needed it.)
 
 ## 5. The page
 
-- `static/memories.js` (new): the chat line for each `memory` event (4.1) with Show, Edit, Forget and Undo; Keep and
-  Discard for a pending one; the "memories read" chip (2.5). Show opens the memory in a tab, Edit in the editor, as a
-  global steering doc does today (`openGlobalSteering` is the pattern: the file is outside the workspace).
-- `static/memoryview.js`: the "Workspace notes" section becomes "Memories", drawn by `memories.js`: the mode switch
-  (On, Ask first, Off), search, **Everywhere**, then **This project**, each by kind with counts, each with its date and "may be out
-  of date"; Add memory, Reflect on this session, Tidy (with "due" when 2.4 or 5.2 says so). First-use folding as for
-  notes.
-- Keyboard: the list is rows like any other (add its selectors to `a11y.js`'s `A11Y_BUTTONS`).
+- `static/memories.js` (new): the chat line for each `memory` event (4.1), with Show, Edit, Move, Forget and Undo;
+  Keep and Discard for a pending one; the chip for a memory read (2.5). The line takes the place of its step's row, as
+  a change's card does (`steps.js`), so it is said once; a refusal has no line and its step shows why. Each event is
+  kept with its tool call in the session's context state, and `agent.history_events` draws it again after a reload
+  with what became of it (undone, kept, discarded, or no longer kept). Show opens the memory in a tab, Edit in the
+  editor, as a global steering doc does: the tab has `outside` (its own save and reload), so it has no @, no disk
+  check and isn't reopened by the tab restore.
+- `static/memoryview.js`: the "Workspace notes" section becomes "Memories", filled by `memories.js`: the mode switch
+  (On, Ask first, Off), search, what is waiting, **Everywhere**, then **This project**, each by kind with counts, each
+  row with its date and "may be out of date", opening to the whole memory with Edit, Move and Forget; Add memory (a
+  form, `/remember` fills it in). A redraw keeps what has focus and the caret in a field; search redraws only the
+  list. Reflect (task 4) and Tidy (task 5) come with their tasks. First-use folding as for notes.
+- `steps.js` words the three tools' steps.
+- Keyboard: the list is rows like any other (`.mem-row` in `a11y.js`'s `A11Y_BUTTONS`).
 
 ## Decisions
 

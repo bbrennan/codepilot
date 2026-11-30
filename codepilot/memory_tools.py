@@ -38,10 +38,17 @@ def _view(mem: Memory) -> dict:
 
 
 def _event(ctx: ToolContext, action: str, mem: Memory, change: memory.Change | None = None, **extra) -> None:
-    event = {"type": "memory", "action": action, "memory": _view(mem)}
+    """The chat's line for it (4.1, 2.5), kept with the call that made it, so a reload draws it there again."""
+    event = {"type": "memory", "action": action, "memory": _view(mem), "step": ctx.tool_use_id,
+             "status": "waiting" if action == "pending" else "done", **extra}
     if change is not None:
-        event["change"] = change.to_dict()
-    ctx.events.append({**event, **extra})
+        event["change"] = {"id": change.id, "action": change.action}
+    ctx.events.append(event)
+    state = dict(ctx.store.get_session(ctx.session_id).context_state or {})
+    kept = dict(state.get("memory_events") or {})
+    kept[ctx.tool_use_id] = [*kept.get(ctx.tool_use_id, []), event]
+    state["memory_events"] = kept
+    ctx.store.update_session(ctx.session_id, context_state=state)
 
 
 def _check_on(ctx: ToolContext) -> None:
@@ -55,6 +62,14 @@ def remember(ctx: ToolContext, kind: str, name: str, description: str, text: str
     mems = _memories(ctx)
     mem = Memory(name=name, kind=kind, scope=scope, description=description, text=text, why=why, how=how,
                  overrides=overrides, session=ctx.session_id)
+    if _mode(ctx.cfg.home) == "ask":
+        try:
+            waiting = mems.propose(mem, updates=updates, session=ctx.session_id)
+        except MemoryRefused as exc:
+            raise ToolError(f"Not saved: {exc}.") from None
+        _event(ctx, "pending", mem, pending=waiting["id"], updates=updates.strip())
+        return (f"Waiting for the user to keep it ({_label(mem)}): {mem.name}. They see it in the chat with Keep and "
+                "Discard; don't save it again. Carry on.")
     try:
         change = mems.save(mem, updates=updates.strip())
     except MemoryRefused as exc:
@@ -104,6 +119,30 @@ def forget(ctx: ToolContext, name: str, reason: str) -> str:
     _event(ctx, "forgotten", mem, change, reason=reason.strip())
     _seen(ctx, mems, change.name)
     return f"Forgot {change.name} ({_label(mem)}). The user sees it in the chat and can undo it."
+
+
+def replay(home: Path, root: Path | None, state: dict, tool_use_id: str) -> list[dict]:
+    """The memory lines a call made, for a reload, each with what has become of it since: undone, gone (forgotten
+    or moved since), or a waiting one kept or discarded."""
+    mems = Memories(home, root)
+    out = []
+    for event in (state.get("memory_events") or {}).get(tool_use_id, []):
+        event = {**event}
+        try:
+            if event["action"] == "pending":
+                entry = mems.proposal(event.get("pending", ""))
+                event["status"] = entry.get("status", "waiting")
+                if entry.get("change"):
+                    event["change"] = {"id": entry["change"], "action": "saved"}
+            if event.get("change") and event["status"] in ("done", "kept") and mems.recorded(event["change"]["id"])[1]:
+                event["status"] = "undone"
+            elif event["action"] in ("saved", "updated") and event["status"] == "done":
+                if mems.get(event["memory"]["name"], event["memory"]["scope"]) is None:
+                    event["status"] = "gone"
+        except MemoryRefused:  # its record is gone (cleaned up by hand): draw it as it was
+            pass
+        out.append(event)
+    return out
 
 
 # -- what a session is given, and told -------------------------------------------------------------------------------

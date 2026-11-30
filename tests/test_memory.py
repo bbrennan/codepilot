@@ -564,3 +564,114 @@ def test_each_new_memory_counts_towards_the_next_tidy(mem, home):
     mem.save(m("two"))
     mem.save(m("two", text="again"))  # an update isn't a new memory
     assert memory.settings(home)["since_tidy"] == 2
+
+
+# -- task 3: changes by id, Ask first's waiting memories, a file saved from the editor -------------------------------
+
+def test_every_change_is_recorded_by_id_and_undone_once(mem):
+    change = mem.save(m("uses-uv", text="v1"))
+    assert change.id and mem.recorded(change.id)[0].to_dict() == change.to_dict()
+    second = mem.save(m("uses-uv", text="v2"))
+    mem.undo_id(second.id)
+    assert mem.get("uses-uv").text == "v1" and mem.recorded(second.id)[1] is True
+    with pytest.raises(MemoryRefused, match="already undone"):
+        mem.undo_id(second.id)
+    assert mem.get("uses-uv").text == "v1"
+
+
+@pytest.mark.parametrize("bad", ["", "nope", "../../x", "a" * 80])
+def test_an_unknown_or_hostile_change_id_is_refused(mem, bad):
+    mem.save(m("one"))
+    with pytest.raises(MemoryRefused, match="no such change"):
+        mem.undo_id(bad)
+
+
+def test_forget_move_and_undo_are_recorded_too(mem):
+    mem.save(m("tdd", "correction", "project"))
+    moved = mem.move("tdd", "everywhere")
+    gone = mem.forget("tdd")
+    assert moved.id and gone.id and moved.id != gone.id
+    back = mem.undo_id(gone.id)
+    assert back.id and mem.get("tdd").scope == "everywhere"
+
+
+def test_ask_first_keeps_a_proposal_waiting_until_kept(mem):
+    waiting = mem.propose(m("db-port", text="Postgres on 5433."), session="s1")
+    assert mem.get("db-port") is None
+    assert [p["id"] for p in mem.pending()] == [waiting["id"]]
+    assert waiting["memory"]["name"] == "db-port" and waiting["status"] == "waiting"
+    change = mem.keep(waiting["id"])
+    assert change.action == "saved" and mem.get("db-port").text == "Postgres on 5433."
+    assert mem.get("db-port").session == "s1"
+    assert mem.pending() == [] and mem.proposal(waiting["id"])["status"] == "kept"
+    assert mem.proposal(waiting["id"])["change"] == change.id
+    with pytest.raises(MemoryRefused, match="already kept"):
+        mem.keep(waiting["id"])
+
+
+def test_discard_drops_a_proposal_and_saves_nothing(mem):
+    waiting = mem.propose(m("db-port"))
+    mem.discard(waiting["id"])
+    assert mem.get("db-port") is None and mem.pending() == []
+    assert mem.proposal(waiting["id"])["status"] == "discarded"
+    with pytest.raises(MemoryRefused, match="already discarded"):
+        mem.keep(waiting["id"])
+
+
+def test_a_proposal_is_checked_when_made_and_again_when_kept(mem):
+    with pytest.raises(MemoryRefused, match="email"):
+        mem.propose(m("x", text="mail a@b.co"))
+    waiting = mem.propose(m("db-port"))
+    mem.save(m("db-port", "fact", "project", text="already here"))
+    change = mem.keep(waiting["id"])  # kept over it: an update, with history
+    assert change.action == "updated"
+
+
+def test_a_proposal_that_updates_another_memory(mem):
+    mem.save(m("old-name", text="v1"))
+    waiting = mem.propose(m("new-name", text="v2"), updates="old-name")
+    assert waiting["updates"] == "old-name"
+    mem.keep(waiting["id"])
+    assert mem.get("old-name") is None and mem.get("new-name").text == "v2"
+
+
+def test_a_projects_proposals_are_seen_only_in_that_folder(home, proj, tmp_path, clock):
+    other = tmp_path / "other"
+    other.mkdir()
+    Memories(home, proj, clock=clock).propose(m("here-only"))
+    Memories(home, proj, clock=clock).propose(m("tdd", "correction", "everywhere"))
+    assert [p["memory"]["name"] for p in Memories(home, other).pending()] == ["tdd"]
+    assert sorted(p["memory"]["name"] for p in Memories(home, proj).pending()) == ["here-only", "tdd"]
+
+
+def test_saving_a_memorys_file_from_the_editor_keeps_history(mem):
+    mem.save(m("uses-uv", text="v1"))
+    path = mem.dir("project") / "uses-uv.md"
+    before, mtime = path.read_bytes(), str(path.stat().st_mtime_ns)
+    change = mem.write_file("uses-uv", "project", path.read_text().replace("v1", "edited"), base_mtime=mtime)
+    assert mem.get("uses-uv").text == "edited"
+    mem.undo_id(change.id)
+    assert path.read_bytes() == before
+
+
+def test_saving_a_file_changed_since_it_was_opened_is_refused_unless_forced(mem):
+    mem.save(m("uses-uv", text="v1"))
+    path = mem.dir("project") / "uses-uv.md"
+    with pytest.raises(memory.Conflict):
+        mem.write_file("uses-uv", "project", "x", base_mtime="1")
+    mem.write_file("uses-uv", "project", path.read_text().replace("v1", "forced"), base_mtime="1", force=True)
+    assert mem.get("uses-uv").text == "forced"
+
+
+def test_a_file_saved_with_a_secret_or_broken_front_matter_is_kept_and_shown_bad(mem):
+    mem.save(m("uses-uv", text="v1"))
+    mem.write_file("uses-uv", "project", "no front matter any more\n", force=True)
+    bad = next(x for x in mem.list() if x.name == "uses-uv")
+    assert "front matter" in bad.error and mem.get("uses-uv") is None
+
+
+def test_saving_a_file_that_doesnt_exist_or_with_a_bad_name_is_refused(mem):
+    with pytest.raises(MemoryRefused, match="no memory named"):
+        mem.write_file("nothing", "project", "x")
+    with pytest.raises(MemoryRefused, match="no memory named"):
+        mem.write_file("../escape", "project", "x")

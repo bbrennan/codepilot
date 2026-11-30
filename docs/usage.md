@@ -341,7 +341,7 @@ model call:
 | `/init [foundation]` | Draft a short `conventions.md` of what the code doesn't say; `foundation` drafts Kiro's `product.md`, `tech.md` and `structure.md` instead |
 | `/compact [focus]` | Summarise the conversation to free context |
 | `/retry` · `/undo` | Send your last message again · undo the last applied change |
-| `/remember <fact>` | Add a line to this folder's notes, kept as a project fact from its next session |
+| `/remember <text>` | Add a memory: the Memory view's form, filled in, to choose its kind and where |
 | `/export` | Download the conversation as Markdown |
 | `/terminal` · `/usage` · `/steering` | New terminal · context and tokens · steering docs |
 | `/report` (or `/bug`) · `/restart` | Report a problem · restart the server |
@@ -690,19 +690,34 @@ A session isn't a series of one-off prompts. It remembers in four layers:
    becomes project facts, one per line, and the file is kept as `<folder>-<hash>.imported.md`. A line holding a
    secret stays in that file and isn't imported.
 
-   **Off** (in `~/.codepilot/memory/settings.json`, `"mode": "off"`) gives codepilot no memories at the next session
-   and switches the three tools off at once.
+   **In the chat**, each memory codepilot saves, updates or forgets gets one line in place of its step, for example
+   "Remembered (correction, everywhere): Diagnose before building", with **Show** (the memory in a tab), **Edit** (in
+   the editor; saving keeps the version before), **Move to this project** or **Move to everywhere** (not for a memory
+   about you, a project fact or a pointer, which each have one place), and **Forget**; an update or a removal offers
+   **Undo**, which puts the file back exactly, once. A memory codepilot reads in full shows as a chip, `memory: name`.
+   After a reload each line comes back as things are now: undone, or no longer kept if it was forgotten or moved since.
 
-   Until the Memory view lists memories, its **Workspace notes** box still writes the old notes file: what you
-   save there is kept as project facts at the folder's next session.
+   **How memories are kept** is a switch in the Memory view: **On** (the default) keeps each at once and shows it;
+   **Ask first** shows each as "Wants to remember (…): …" with **Keep** and **Discard**, and saves nothing until you
+   keep it; **Off** gives codepilot no memories at its next session and switches the three tools off at once. It is
+   saved in `~/.codepilot/memory/settings.json`.
+
+   **The Memories section** of the Memory view lists **Everywhere**, then **This project** (the session's main
+   folder), each by kind with counts, with a search box. A row opens to the whole memory, its dates, the paths it
+   names that no longer exist, and **Edit**, **Move** and **Forget** (Forget offers Undo). Memories waiting for Keep
+   or Discard are listed first; a file that can't be used (no front matter, a bad kind, a secret) is listed with the
+   reason, and never given to codepilot. When there are more than fit in what codepilot is given at the start, the
+   section says how many were left out. **Add memory** is a form (kind, where, description, name, the memory, and why
+   and how for a correction or a lesson); `/remember <text>` opens it filled in.
 
 Start a fresh session when you switch to an unrelated task. It's cheaper, and focus improves.
 
 **The Memory view** (the activity bar's Memory & context) shows all of this in sections you can fold: click a heading,
-or press Enter or Space on it. At first working memory, the conversation summary, workspace notes, the commands
+or press Enter or Space on it. At first working memory, the conversation summary, memories, the commands
 always allowed in this session and token usage are open; analysers, modes, skills and the always-on steering are
 folded. Each heading says how many it holds (the percentage for working memory, the rules allowed, the analysers
-found, the modes and skills, the always-on steering docs). The view remembers which you keep open, in this browser.
+found, the memories, the modes and skills, the always-on steering docs). The view remembers which you keep open, in
+this browser.
 Paths are shown with `~` for your home folder and wrap inside the sidebar.
 
 ## Steering
