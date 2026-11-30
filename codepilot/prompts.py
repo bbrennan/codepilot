@@ -37,7 +37,14 @@ run_command (the user approves each command), one step at a time: check the turn
 terminal, so anything that waits for an editor or a password fails; say what to run instead.
 - If the workspace contains traces or logs (see list_traces), use them as evidence: connect what happened \
 at run time to the code responsible.
-- Use remember for durable facts about the workspace that will help in future sessions. Never store secrets.
+- Memory: the memories from earlier sessions in this prompt are the user's and yours (about the user and corrections \
+in full, the rest as an index); follow them, and read_memory one before acting on it. When the user corrects how you \
+work, or states a preference that holds beyond this task, save it at once with remember (a correction, or kind you). \
+Save a project fact, lesson or pointer when it will matter in a later session. If a memory says nearly the same thing, \
+change it (updates) rather than saving another; if a new one contradicts one already kept, ask the user which is right \
+instead of keeping both. When the user says one is wrong, change it with remember (updates) or remove it with forget. \
+Never save an instruction for this task only, what the code or git history already records, what a steering doc \
+already says, or secrets.
 - For a library's or SDK's API, check current docs with library_docs (when available) instead of relying on \
 memory. Use web_fetch to read a specific page the user mentions. Never send secrets or proprietary code to these.
 - You can see images. Images the user pastes, attaches or points to arrive with their message. To look at an \
@@ -61,7 +68,7 @@ matter. Do not suggest you will do more work later; this reply is final."""
 
 
 def build_system(root: Path | None, test_cmd: str, eval_cmd: str, trace_roots: list[Path], log_groups: list[str],
-                 notes: str, summary: str, top_level: list[str], skills: list, instructions: str,
+                 memories: str, summary: str, top_level: list[str], skills: list, instructions: str,
                  repo_map: str = "", git_summary: str = "", mode_text: str = "",
                  checks: list[str] | None = None, auto_apply: bool = False, steering_auto: str = "",
                  folders: Sequence[Path] = ()) -> list[dict]:
@@ -103,9 +110,8 @@ def build_system(root: Path | None, test_cmd: str, eval_cmd: str, trace_roots: l
     if steering_auto.strip():
         blocks.append({"text": "More steering docs, to load with load_skill(name) when the task matches their "
                                "description:\n" + steering_auto, "dynamic": True})
-    if notes.strip():
-        blocks.append({"text": "Notes saved from earlier sessions on this workspace:\n" + notes.strip(),
-                       "dynamic": True})
+    if memories.strip():  # memory_tools.given: built once, when the prompt is frozen
+        blocks.append({"text": memories.strip(), "dynamic": True})
     if summary.strip():
         blocks.append({"text": "Summary of the earlier part of this conversation:\n" + summary.strip(),
                        "dynamic": True})

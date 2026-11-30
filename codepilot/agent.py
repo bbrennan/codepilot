@@ -18,9 +18,9 @@ from collections.abc import Callable, Generator, Iterator
 from pathlib import Path
 from typing import Any
 
-from . import (approval_policy, checkpoints, checks, folders, gitstate, images, mentions, models, modes, plans, prompts,
-               replace, repomap, router, skills, spec_profiles, spec_reminder, spec_runs, specs, spend, steering,
-               task_tests, unanswered, verification, webtools)
+from . import (approval_policy, checkpoints, checks, folders, gitstate, images, memory_tools, mentions, models, modes,
+               plans, prompts, replace, repomap, router, skills, spec_profiles, spec_reminder, spec_runs, specs, spend,
+               steering, task_tests, unanswered, verification, webtools)
 from .bedrock import BedrockError, make_client
 from .config import Config
 from .context import CLEARED_PREFIX, ContextManager, is_overflow
@@ -439,6 +439,8 @@ class Agent:
         dismissed = plans.dismissal_note(state)
         if dismissed:
             lines.append(dismissed)
+        if memories := memory_tools.turn_note(self.cfg.home, root, state):  # changed since the prompt was frozen
+            lines.append(memories)
         receipt = self.store.latest_receipt(sess.id)
         if receipt and not receipt["told"]:
             if receipt["fingerprint"] == verification.current_fingerprint(self.store, sess.id):
@@ -701,7 +703,9 @@ class Agent:
                 pass
         return prompts.build_system(
             root, detect_test_cmd(root, self.cfg), self.cfg.eval_cmd, trace_roots(ctx) if root else [],
-            self.cfg.log_groups, self.store.read_notes(str(root)) if root else "", sess.summary, top,
+            self.cfg.log_groups,
+            memory_tools.given(self.cfg.home, root, ctx.folders, self.store.notes_path(str(root)) if root else None),
+            sess.summary, top,
             skills.discover(root, self.cfg.home),
             "\n\n".join(filter(None, [steering.always_text(root, self.cfg.home),
                                       steering.added_text(ctx.folders, self.cfg.home)])),
@@ -727,6 +731,7 @@ class Agent:
             self._strip_reasoning(sess.id)
         state = dict(self.store.get_session(sess.id).context_state or {})
         state.update({"system": system, "key": key, "steering_loaded": []})  # re-load file docs when they apply
+        state.update(memory_tools.frozen(self.cfg.home, ctx.root))  # what it was given, for _turn_context
         self.store.update_session(sess.id, context_state=state)
         return system
 

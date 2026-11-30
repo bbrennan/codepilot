@@ -83,29 +83,46 @@ exists before relying on it".
 ## 2. `codepilot/memory_tools.py` (new): the model's tools
 
 - `remember(kind, name, description, text, scope, why="", how="", updates="", overrides="")` replaces today's
-  one-argument `remember`. `scope` is `everywhere` or `project`; the description tells the model the rule in 1.3. It
-  checks (1.5), then saves, or with `updates` changes that memory (3.5). With the setting **Ask first**, it writes the
-  memory to `.pending/` and answers "Waiting for the user to keep it". With **Off** the tool isn't offered.
-- `read_memory(name)`: the whole memory, and its `used` date set to today (5.4). Read-only, so the `explore` sub-agent
-  and every mode get it.
+  one-argument `remember`. `scope` is `everywhere` or `project`; the description tells the model the kinds and the rule
+  in 1.3. It checks (1.7), then saves, or with `updates` changes that memory (3.5), and says which it changed and any
+  new name. With the setting **Ask first**, it writes the memory to `.pending/` and answers "Waiting for the user to
+  keep it" (task 3, with Keep and Discard).
+- `read_memory(name, scope="")`: the whole memory, with "may be out of date" and the missing paths, and its `used`
+  date set to today (5.4). `scope` reads a global memory a project one overrides. Read-only, so the `explore`
+  sub-agent and every mode get it.
 - `forget(name, reason)`: forgets, with Undo.
+- **Off.** The three tools are always in the tool list, whatever the setting: the list is sent with every request,
+  and taking tools out when the setting changes would change it within a session (the cache and the byte-identical
+  rule). With Off each tool refuses ("Memory is off…"), as a tool a mode blocks does, and nothing is given at the next
+  session. (The spec said Off offers no tool; that would break 2.3's frozen prompt and tool list.)
+- **Modes.** Every built-in mode keeps all three: they never touch the code, and a correction can come in any mode
+  (3.1), Ask and Plan included. `modes.BLOCKED_TOGETHER` gains `remember -> forget`, so a custom mode that blocks
+  `remember` can't forget either; `read_memory` stays. The `explore` sub-agent gets `read_memory` only (it takes
+  read-only tools).
 - Each call adds a `memory` event to the turn: `{action: "saved" | "updated" | "forgotten" | "pending" | "read",
-  memory, change}`, which the page shows (4.1, 2.5).
-- `tools.py` wiring: today's `remember` entry is replaced by the three `Tool` entries. `context.NEVER_CLEAR` gets
-  `read_memory`.
+  memory: {name, kind, scope, description}, change}`, `forget`'s with its `reason`, which the page shows (4.1, 2.5).
+- `tools.py` wiring: today's `remember` entry is replaced by `memory_tools.tool_entries(cfg)` (built inside
+  `build_tools`, as `notebook_tools` is), and `store.add_note`, its only caller gone, is removed.
+  `context.NEVER_CLEAR` gets `read_memory`.
 
 ## 3. What the model is told
 
-- `prompts.build_system` takes `memories` (the `Given` text) where it takes `notes` today, in the same dynamic block
-  position after the cache point. `agent._system` passes `memory.given(...)`. The session's system prompt is already
-  frozen in `context_state["system"]` and rebuilt only at a boundary (`_session_system`), so 2.3 holds with no new
-  code, and memory changes are deliberately **not** in its key.
+- `prompts.build_system` takes `memories` where it took `notes`, in the same dynamic block after the cache point.
+  `agent._system` passes `memory_tools.given(home, root, folders, notes_path)`, which imports the folder's notes file
+  first if it exists (1.6) and gives "" when memory is Off. The session's system prompt is frozen in
+  `context_state["system"]` and rebuilt only at a boundary (`_session_system`, keyed on the folders, the summary and
+  the steering fingerprints), so 2.3 holds with no new code, and memory changes are deliberately **not** in its key.
+  Tested: the system prompt and the tool list are byte-identical across a turn that saves a memory.
 - The static prompt's `remember` line becomes a short rule block (3.1, 3.5, 3.6, 5.3): save a correction at once; read
   a memory before acting on it; update rather than duplicate; ask the user when a new memory contradicts one; never
   save task-only instructions, what code or git records, or what steering says; never secrets. The static prompt
   changes once, with this spec, and stays byte-identical within a session.
-- `agent._turn_context`: the memories saved, changed or forgotten since the prompt was frozen, one line each (2.3),
-  read from the change log in `context_state`.
+- `agent._turn_context`: the memories saved, changed or forgotten since the prompt was frozen, one line each (2.3), and
+  "Memory is now off / on" when the setting changes. There is no change log: `_session_system` records a snapshot of
+  what the session can see (`memory_tools.frozen`: each memory's digest, without its `used` line, so a read is not a
+  change), and `memory_tools.turn_note` compares the files with it at each message. So a change by the user, by hand,
+  or by another session is told, and the model's own change, already in its tool result, is counted as told for the
+  memories it touched only. A session from before memories starts counting at its next message.
 - **Moments (3.2)** are a sentence added to the result of the tool that marks one, so they cost no extra model call:
   `update_task` to done, `verify_changes` passing after a failure in the same session, `run_tests` passing after it
   failed in the same turn, a spec run's last task, and `run_command` succeeding after a failure of the same program in

@@ -614,7 +614,3 @@ class Store:
         path = self.notes_path(repo)
         return path.read_text() if path.exists() else ""
 
-    def add_note(self, repo: str, note: str) -> None:
-        path = self.notes_path(repo)
-        with self._lock, path.open("a") as fh:
-            fh.write(f"- {note.strip()}\n")

@@ -745,11 +745,6 @@ def web_search(ctx: ToolContext, query: str) -> str:
         raise ToolError(str(exc)) from None
 
 
-def remember(ctx: ToolContext, note: str) -> str:
-    ctx.store.add_note(str(ctx.root), note)
-    return "Saved to this workspace's notes."
-
-
 def _model_propose_edit(ctx: ToolContext, path: str, old_text: str, new_text: str, reason: str = "") -> str:
     """The model's propose_edit: a notebook is refused in front of it. edit_notebook proposes through propose_edit
     itself, so the refusal can't be inside it."""
@@ -854,7 +849,7 @@ def revert_proposal(root: Path, proposal, added: Sequence[Path] = ()) -> None:
 
 
 def build_tools(cfg: Config) -> list[Tool]:
-    from . import notebook_tools  # (it builds on this module)
+    from . import memory_tools, notebook_tools  # (they build on this module)
 
     s, i, n = {"type": "string"}, {"type": "integer"}, {"type": "number"}
     tools = [
@@ -973,9 +968,7 @@ def build_tools(cfg: Config) -> list[Tool]:
              "anywhere else such as ~/Desktop, which the user approves) or http/https URL. PNG, JPEG, GIF, WebP or "
              "HEIC; large images are shrunk.", _obj({"source": s}, ["source"]), view_image,
              approval_fn=image_outside_workspace, needs_workspace=False),
-        Tool("remember", "Save a durable fact about this workspace for future sessions (how to run things, where "
-             "key code lives, recurring pitfalls). One line. Never store secrets.",
-             _obj({"note": s}, ["note"]), remember, read_only=False),
+        *memory_tools.tool_entries(cfg),
     ]
     if cfg.web_tools:
         tools.append(Tool(

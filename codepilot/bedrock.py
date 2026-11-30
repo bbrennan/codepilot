@@ -67,7 +67,7 @@ class Bedrock:
         msgs = messages
         tool_specs = [{"toolSpec": t} for t in (tools or [])]
         if cache:
-            # Static system text first, then a cache point; dynamic context (notes, summary) follows it.
+            # Static system text first, then a cache point; dynamic context (memories, summary) follows it.
             system_blocks = []
             for block in system:
                 if block.get("dynamic"):
