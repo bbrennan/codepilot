@@ -123,6 +123,16 @@ keep failing. Read its recent work. In under 200 words: the most likely root cau
 and anything it should stop doing. Be specific (files, functions, commands). If it's on the right track, \
 say so briefly."""
 
+# The summary's last section (memory_moments.py takes it out, so the summary never keeps it): memories for the user
+# to keep or discard (spec workspace-memory, 3.4).
+WORTH_REMEMBERING = """## Worth remembering
+List at most three memories worth keeping for later sessions, as a JSON list in a ```json block: something the user \
+corrected or said they prefer, a lesson from a bug or a failure, a project fact or a pointer to something outside the \
+code. Each has the remember tool's fields: kind (you, correction, fact, lesson or pointer), name (lower-case words \
+joined by -), scope (everywhere or project; you is always everywhere, fact and pointer always project), description \
+(one line), text, and for a correction or a lesson why and how. Write "Nothing worth keeping." instead when there is \
+nothing. Never a secret, an instruction for this task only, or what the code or git history already records."""
+
 SUMMARIZE = """You compress a coding-assistant conversation so the work can continue in a smaller context. \
 Rewrite the existing summary together with the new conversation into ONE summary (don't nest or append \
 summaries). Keep it under about 800 words, in these sections, omitting empty ones:
@@ -137,6 +147,7 @@ Changes proposed or applied (proposal numbers, files), commands and tests run, a
 Where things stand right now, what is verified, and what is not.
 ## Next steps
 What remains, in order, and any open questions for the user.
+""" + WORTH_REMEMBERING + """
 
 Be terse and factual. Preserve identifiers, paths, numbers and error messages exactly. If the user asked for a \
 focus, prioritise it."""

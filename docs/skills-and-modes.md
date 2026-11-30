@@ -43,6 +43,7 @@ description: Draft release notes from merged PRs since the last tag. Use when as
 | `agent-trace-triage` | Find the failing step in an agent run from its traces, then the code responsible |
 | `/grill` (user-only) | Interviews you to stress-test a design |
 | `/handoff` (user-only) | A summary so a fresh session can continue where this one stopped |
+| `/reflect` (user-only) | Looks back over the session and keeps at most five memories (see [Memory](usage.md#memory)) |
 
 Their workflows are adapted from popular open skills on [skills.sh](https://www.skills.sh/), notably
 [mattpocock/skills](https://github.com/mattpocock/skills) (MIT) and obra/superpowers, rewritten for

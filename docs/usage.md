@@ -342,6 +342,7 @@ model call:
 | `/compact [focus]` | Summarise the conversation to free context |
 | `/retry` · `/undo` | Send your last message again · undo the last applied change |
 | `/remember <text>` | Add a memory: the Memory view's form, filled in, to choose its kind and where |
+| `/reflect` | Ask codepilot to look back over this session and keep at most five memories |
 | `/export` | Download the conversation as Markdown |
 | `/terminal` · `/usage` · `/steering` | New terminal · context and tokens · steering docs |
 | `/report` (or `/bug`) · `/restart` | Report a problem · restart the server |
@@ -709,6 +710,17 @@ A session isn't a series of one-off prompts. It remembers in four layers:
    reason, and never given to codepilot. When there are more than fit in what codepilot is given at the start, the
    section says how many were left out. **Add memory** is a form (kind, where, description, name, the memory, and why
    and how for a correction or a lesson); `/remember <text>` opens it filled in.
+
+   **Learning at the moments that teach.** After a moment that usually teaches something, the result of the step
+   that marked it ends with one sentence asking codepilot to consider saving a lesson or a fact ("otherwise carry
+   on"): a spec task marked done (the last one ends a spec run), tests passing after they failed in the same turn, a
+   command working after the same program failed in the same turn, and Verify passing after it failed in the
+   session. At most once a turn, never with memory Off, and it costs no extra model call. **Reflect on this session**
+   in the Memory view, or `/reflect`, asks codepilot to look back over the whole session and keep at most five. When a
+   session is compacted, or continued in a new session, the summary also suggests up to three memories: they wait in
+   the chat (and in the Memory view) for **Keep** or **Discard** whatever the setting, since they were picked without
+   you there, and are never kept in the summary itself. The summary is told which memories are already kept, and
+   doesn't suggest them again.
 
 Start a fresh session when you switch to an unrelated task. It's cheaper, and focus improves.
 

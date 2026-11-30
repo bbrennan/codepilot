@@ -203,7 +203,8 @@ function drawMemories() {
     <div class="mem-mode" role="group" aria-label="Keep memories">${MEM_MODES.map(([v, label, tip]) => `<button class="btn sm" data-mode="${v}" aria-pressed="${list.mode === v}" title="${esc(tip)}">${label}</button>`).join("")}</div>
     <div class="hint">${esc(MEM_MODES.find(([v]) => v === list.mode)?.[2] || "")}</div>
     <div class="mem-tools"><input class="field" id="memSearch" type="search" placeholder="Search memories" aria-label="Search memories" value="${esc(memState.search)}">
-      <button class="btn" id="memAddBtn" type="button">${icon("plus")}Add memory</button></div>
+      <button class="btn" id="memAddBtn" type="button">${icon("plus")}Add memory</button>
+      <button class="btn" id="memReflect" type="button" title="Ask codepilot to look back over this session and keep at most five memories (/reflect)">${icon("sparkle")}Reflect on this session</button></div>
     ${memState.add ? memAddHtml() : ""}
     <div id="memRows"></div>`;
   drawMemRows();
@@ -270,6 +271,7 @@ $("#memoryView").addEventListener("click", (e) => {
   if (mode) return memAct(() => api("/api/memory/settings", { method: "PUT", body: { mode: mode.dataset.mode } })
     .then((s) => ({ list: { ...memState.list, mode: s.mode } })));
   if (e.target.closest("#memAddBtn")) { if (!memState.add) memoryAdd(""); else drawMemories(); return; }
+  if (e.target.closest("#memReflect")) { setInput("/reflect"); send(); return; } // the reflect skill (3.3)
   if (e.target.closest("#memAddCancel")) { memState.add = null; drawMemories(); return; }
   const b = e.target.closest("[data-mem-act]");
   const pending = b?.closest(".mem-pending");

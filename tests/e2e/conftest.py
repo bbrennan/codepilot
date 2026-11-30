@@ -222,6 +222,9 @@ class ScriptedLLM:
                "usage": {"inputTokens": sent // 3, "outputTokens": 40}}
 
     def complete(self, model, system, prompt, max_tokens=4000, on_usage=None):
+        if "worth keeping" in prompt.split("Conversation to fold in:", 1)[-1].lower():  # one that suggests memories
+            return ("SUMMARY: we fixed the add bug in agent/core.py.\n\n## Worth remembering\n```json\n"
+                    + json.dumps([LESSON, FACT]) + "\n```")
         return "SUMMARY: we fixed the add bug in agent/core.py."
 
 

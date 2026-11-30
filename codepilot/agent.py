@@ -18,9 +18,9 @@ from collections.abc import Callable, Generator, Iterator
 from pathlib import Path
 from typing import Any
 
-from . import (approval_policy, checkpoints, checks, folders, gitstate, images, memory_tools, mentions, models, modes,
-               plans, prompts, replace, repomap, router, skills, spec_profiles, spec_reminder, spec_runs, specs, spend,
-               steering, task_tests, unanswered, verification, webtools)
+from . import (approval_policy, checkpoints, checks, folders, gitstate, images, memory_moments, memory_tools, mentions,
+               models, modes, plans, prompts, replace, repomap, router, skills, spec_profiles, spec_reminder, spec_runs,
+               specs, spend, steering, task_tests, unanswered, verification, webtools)
 from .bedrock import BedrockError, make_client
 from .config import Config
 from .context import CLEARED_PREFIX, ContextManager, is_overflow
@@ -529,6 +529,7 @@ class Agent:
 
     def _after_result(self, session_id: str, tu: dict, output: str, is_error: bool) -> Generator[dict, None, str]:
         """Count failing runs; on the second one in a turn under Auto, consult the hard model once."""
+        output = memory_moments.apply(self.store, session_id, tu, output, is_error, self.cfg.home)  # a moment (3.2)
         if not router.failed_run(tu["name"], output, is_error):
             return output
         turn = self._turn_flag(session_id, failures=1)
