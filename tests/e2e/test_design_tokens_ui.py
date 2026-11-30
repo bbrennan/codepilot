@@ -18,8 +18,8 @@ DECLARED = """() => {
     for (const c of ['borderTopLeftRadius', 'borderTopRightRadius', 'borderBottomLeftRadius', 'borderBottomRightRadius'])
       for (const v of px(r.style[c] || '')) out.radius.push([r.selectorText, v]);
     // A token must exist and resolve to the scale: a misspelt one makes the browser drop the whole declaration.
-    for (const [, prop, value] of r.style.cssText.matchAll(/(font-size|font|border-radius)\s*:\s*([^;]+)/g))
-      for (const [, name] of value.matchAll(/var\((--[\w-]+)\)/g)) {
+    for (const [, prop, value] of r.style.cssText.matchAll(/(font-size|font|border-radius)\\s*:\\s*([^;]+)/g))
+      for (const [, name] of value.matchAll(/var\\((--[\\w-]+)\\)/g)) {
         const resolved = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
         if (!resolved) { out.undefined.push([r.selectorText, name]); continue; }
         for (const v of px(resolved)) out[prop === 'border-radius' ? 'radius' : 'font'].push([r.selectorText, v]);
