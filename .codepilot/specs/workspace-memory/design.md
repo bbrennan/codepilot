@@ -129,17 +129,30 @@ exists before relying on it".
   or by another session is told, and the model's own change, already in its tool result, is counted as told for the
   memories it touched only. A session from before memories starts counting at its next message.
 - **Moments (3.2)** are a sentence added to the result of the tool that marks one, so they cost no extra model call:
-  `update_task` to done, `verify_changes` passing after a failure in the same session, `run_tests` passing after it
-  failed in the same turn, a spec run's last task, and `run_command` succeeding after a failure of the same program in
-  the same turn. The sentence: "If this taught something that will matter in later sessions, save it with remember;
-  otherwise carry on." At most once per turn. The rules live in `codepilot/memory_moments.py` (new, pure: given what
-  happened, which sentence, if any); the tools call it in one line each.
-- **Reflect (3.3)**: `/reflect` is a slash command, sent as a user turn with a fixed request. The Memory view's button
-  sends the same.
-- **Compaction (3.4)**: `context.summarize` asks the summary for a last section, "Worth remembering", of at most three
-  candidates in the `remember` tool's fields. They are parsed out of the summary (never kept in it) and written to
-  `.pending/`, whatever the setting: they were picked without the conversation going on, so you choose. Handoff gets
-  them through the same summary.
+  `update_task` to done (the last task ends a spec run, so that moment is the same one), `verify_changes` passing
+  after a failure in the same session, `run_tests` passing after it failed in the same turn, and `run_command`
+  succeeding after a failure of the same program in the same turn (the programs `shellparse.simple_commands` finds,
+  not counting `cd`, `export` and the like). All four tools exist under these names after notebooks. The sentence: "If
+  this taught something that will matter in later sessions, save it with remember; otherwise carry on." At most once
+  per turn, and never with memory Off. The rules live in `codepilot/memory_moments.py` (new): `moment` is pure (given
+  what happened, which sentence, if any), and `apply` keeps its state in the session's context state (the turn's in
+  `context_state["turn"]`, which `agent._start_turn` starts afresh, Verify's for the session). **Corrected:** the
+  spec had each tool call it in one line; instead `agent._after_result`, which every tool result already passes
+  through (after an approval too), calls `apply` in one line, so `tools.py` is untouched and the turn's state is
+  where the agent keeps it.
+- **Reflect (3.3)**: `/reflect` is a bundled, user-only skill (`skills_bundled/reflect/SKILL.md`,
+  `disable-model-invocation: true`): a slash command that sends its fixed request with the message and shows a
+  "skill: reflect" chip, added the way skills are, with no new code in `agent.py`. The Memory view's **Reflect on this
+  session** sends `/reflect`.
+- **Compaction (3.4)**: `prompts.SUMMARIZE` ends with a section, `prompts.WORTH_REMEMBERING`, asking for at most three
+  candidates as a JSON list in the `remember` tool's fields. `context.summarize` takes the section out of the summary
+  (`memory_moments.candidates`; a list that can't be read is none) and writes each of the first three to `.pending/`
+  (`memory_moments.propose`), whatever the setting (none with Off): they were picked without the conversation going
+  on, so you choose. One that breaks a rule (a secret, the wrong scope) is dropped, not replaced. The summary's request
+  names the memories already kept, and a candidate with one of their names is dropped (in the real session the
+  summary suggested a memory that was already kept: it never saw the list). Each is shown as a
+  "Wants to remember" line with Keep and Discard, and listed in the Memory view. Handoff gets them through the same
+  summary.
 
 ## 4. Server wiring (`server.py`, routed to `codepilot/memory_routes.py`)
 

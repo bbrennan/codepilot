@@ -82,13 +82,26 @@ One branch and PR per numbered task, in this order, each merged before the next 
     Memory view that takes focus shows a ring);
     tests/e2e/test_memory_view_ui.py, test_commands_ui.py, test_copy_ui.py, test_ui.py (the notes box and path
     tests moved to memories)_
-- [ ] 4. Learning at the moments that teach (`feature/memory-moments`)
+- [x] 4. Learning at the moments that teach (`feature/memory-moments`)
   - Test first (unit, Playwright): each moment's sentence, once per turn; none without one; `/reflect` and the button;
     compaction's candidates parsed into pending and shown with Keep and Discard; handoff the same. The manual check
     of one real session, written into the PR.
-  - `codepilot/memory_moments.py` (new), `tools.py` (one line in each of the five tools), `context.py` (the summary's
-    last section), `agent.py` (the slash command: wiring), `memories.js`; `docs/usage.md`.
+  - `codepilot/memory_moments.py` (new), `agent.py` (`_after_result`: one wiring line, in place of a line in each
+    tool), `skills_bundled/reflect/SKILL.md` (new: `/reflect`), `prompts.py` (`WORTH_REMEMBERING`, the summary's last
+    section), `context.py` (`summarize`: the candidates taken out and proposed, the names already kept),
+    `memories.js` (Reflect on this session); `docs/usage.md`, `docs/architecture.md`, `docs/skills-and-modes.md`.
   - _Requirements: 3.2, 3.3, 3.4_
+  - _Tests: tests/test_memory_moments.py (a spec task done is a moment, not one in progress or refused; tests passing
+    after they failed in the turn, not in an earlier turn; a command working after the same program failed; Verify
+    passing after it failed in the session; at most once a turn; none for five other tools; through the agent the
+    sentence ends that tool's result and no other, none with memory Off, the system prompt and tool list unchanged;
+    `/reflect` a user-only skill with the request, sent with the message and its chip; the summary asks for at most
+    three; candidates taken out of the summary into Keep or Discard, never kept, the bad one dropped not replaced;
+    waiting even with memory On; none with Off or none given; a broken list dropped; a secret dropped; handoff the
+    same; a candidate already kept dropped and the summary told what is kept, nothing said when none);
+    tests/e2e/test_memory_moments_ui.py (`/reflect` sends the request with its chip; Reflect on this session sends the
+    same; a summary's memories wait in the chat, Keep and Discard; Continue in new session brings them to the new
+    session's Memory view)_
 - [ ] 5. Tidy and Promote (`feature/memory-tidy`)
   - Test first (unit, Playwright): Tidy due at the budget and after 30 saves; a tidy turn's changes all wait; accepted
     one by one; unused for 90 days shown; Promote proposes a steering doc, the memory goes when it is applied, Undo;
