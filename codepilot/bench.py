@@ -203,6 +203,9 @@ def run(cfg: Config, task_ids: list[str] | None = None, tier: str = "main", mode
         repeat: int = 1, jobs: int = 1, max_steps: int = 30, timeout: int = 900, out: Path | None = None,
         keep: bool = False, label: str = "", prices: dict | None = None,
         llm_factory: Callable[[Config], Any] = make_llm, progress: Callable[[str], None] = print) -> dict:
+    from .bedrock import prepare_tls
+
+    prepare_tls(cfg)  # before any SDK import, so truststore is in place when botocore captures ssl.SSLContext
     tasks = load_tasks(task_ids)
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     out_dir = (out or Path("bench/results")) / f"{stamp}{'-' + label if label else ''}"

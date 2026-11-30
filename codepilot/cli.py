@@ -100,6 +100,11 @@ def main(argv: list[str] | None = None) -> int:
     except ValueError as exc:
         print(f"config error: {exc}", file=sys.stderr)
         return 2
+    # Inject the OS trust store before any SDK (boto3, urllib3) is imported: truststore replaces ssl.SSLContext,
+    # and doing that after botocore has captured the original causes SSLContext.options to recurse infinitely.
+    # The server does this in create_app; every other CLI command needs it here.
+    from .bedrock import prepare_tls
+    prepare_tls(cfg)
     if args.command == "serve":
         return serve(cfg, args, env_path)
     if args.command in ("start", "stop", "restart", "status", "logs", "app"):

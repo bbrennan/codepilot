@@ -201,6 +201,22 @@ def test_system_certs_are_injected_exactly_once_even_when_threads_race(monkeypat
     assert len(calls) == 1
 
 
+def test_make_client_does_not_call_prepare_tls(cfg, monkeypatch):
+    """prepare_tls must run before any SDK is imported (before make_client), not inside it. If make_client calls
+    prepare_tls after importing boto3, truststore.inject_into_ssl() replaces ssl.SSLContext after urllib3 has
+    already captured the original, and botocore's SSLContext.options setter recurses infinitely."""
+    from codepilot import bedrock
+
+    calls = []
+    monkeypatch.setattr(bedrock, "prepare_tls", lambda cfg: calls.append("prepare_tls"))
+    # make_client will fail (no real credentials), but we only care about whether it called prepare_tls.
+    try:
+        bedrock.make_client(cfg, "bedrock-runtime")
+    except Exception:
+        pass
+    assert calls == [], "make_client must not call prepare_tls; callers do it once at startup"
+
+
 def test_a_configured_ca_bundle_means_no_client_injects_the_os_trust_store(cfg, monkeypatch):
     """prepare_tls skips the OS trust store when a CA bundle is set; the Anthropic and OpenAI clients used to inject
     it anyway, from whatever thread built them, which is the race that recursed."""
