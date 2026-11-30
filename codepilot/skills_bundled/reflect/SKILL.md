@@ -16,7 +16,8 @@ memories, with remember:
 
 Keep at most five, the ones most likely to matter again. Before saving one, check the memories you were given: if one
 says nearly the same thing, update it (`updates`) instead of saving another; if a new one contradicts one already kept,
-ask the user which is right. Don't save an instruction for this task only, what the code or git history already
-records, what a steering doc already says, or anything secret.
+ask the user which is right. Don't save an instruction for this task only, what a steering doc already says, or
+anything secret; nor what the code or git history already records, unless the user stated it or it took more than one try to find
+(a fact you were told, or a lesson from a failure, is worth keeping even when a file also has it).
 
 Then say in a few lines what you kept, updated or left out, and why. "Nothing worth keeping" is a fine answer.

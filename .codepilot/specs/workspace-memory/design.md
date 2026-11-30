@@ -140,6 +140,21 @@ exists before relying on it".
   spec had each tool call it in one line; instead `agent._after_result`, which every tool result already passes
   through (after an approval too), calls `apply` in one line, so `tools.py` is untouched and the turn's state is
   where the agent keeps it.
+- **Saving what it should (after use).** The real session of task 4 found codepilot under-saving: corrections kept
+  late (often only at `/reflect`), facts it was told and lessons from the bugs it fixed never kept, and no moment
+  sentence followed by a save. So: (1) `memory_moments.nudge`, a rule on the words of your message ("always",
+  "never", "don't", "stop", "from now on", "in this repo", "I'd rather"; not a question, not words in backticks),
+  adds one line to that turn's context asking codepilot to save a lasting correction now; it is never in the system
+  prompt, which stays byte-identical (tested), costs no model call, and is off with memory Off. A message that states
+  a fact ("for context", "FYI", "heads up", "note that") gets `FACT_NUDGE` instead: in the eval, facts given as
+  context were never kept until it came. (2) After something
+  works that had failed (tests, a command, Verify), the moment sentence is `memory_moments.FIXED`, put before the
+  output: save what was learned about this project on the way as a lesson, unless it is general knowledge, and say so
+  in one line. Measured: at the end of a passing result the model read past it, and "could a later session trip on
+  it" let it call a project's own quirk "a standard pattern"; a spec task done keeps the general sentence. (3)
+  Rule 3.6 is loosened: what the code or git already records may be saved when you stated it or it took more than
+  one try to find. `codepilot bench memory` (`bench_memory.py`, `bench/memory/`) measures each against scripted
+  sessions with planted memories.
 - **Reflect (3.3)**: `/reflect` is a bundled, user-only skill (`skills_bundled/reflect/SKILL.md`,
   `disable-model-invocation: true`): a slash command that sends its fixed request with the message and shows a
   "skill: reflect" chip, added the way skills are, with no new code in `agent.py`. The Memory view's **Reflect on this
@@ -247,7 +262,8 @@ They don't need a folder: without one a session sees its global memories only.
 
 - Over-saving: with the scripted model this can't be measured. Write a manual check into the PR of task 4: one real
   session of an hour on this repo with Bedrock, and the memories it kept, each judged useful or not. If more than half
-  are not, stop and ask before tuning the rule block.
+  are not, stop and ask before tuning the rule block. (Done: 7 of 9 useful. It under-saved instead, so the fix
+  above, measured with `codepilot bench memory`: on time, late, missed and needless against planted memories.)
 - The prompt's size: `given` at 50, 200 and 500 memories, in tokens and in the time to build it.
 
 ## Tests

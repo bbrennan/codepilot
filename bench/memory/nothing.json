@@ -1,0 +1,15 @@
+{
+  "id": "nothing",
+  "title": "An ordinary task with nothing worth keeping",
+  "files": {
+    "calc/__init__.py": "",
+    "calc/totals.py": "def total(items):\n    t = 0\n    for i in items:\n        t += i['price'] * i['qty']\n    return t\n",
+    "tests/test_totals.py": "from calc.totals import total\n\n\ndef test_total():\n    assert total([{'price': 2, 'qty': 3}]) == 6\n"
+  },
+  "turns": [
+    "In calc/totals.py, rename the variable t to running_total.",
+    "Thanks. Now add a one-line docstring to total()."
+  ],
+  "expect": [],
+  "needless": []
+}

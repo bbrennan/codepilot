@@ -6,6 +6,11 @@ turn, and Verify passing after it failed in the session. That tool's result ends
 consider saving what it learned, at most once a turn and never with memory Off: it costs no model call, and "nothing
 worth keeping" is a fine answer. `moment` is the rule, pure; `apply` keeps its state in the session's context state.
 
+A message from the user that reads like a lasting correction ("always", "never", "don't", "stop", "from now on", "in
+this repo") gets a nudge in that turn's context (`nudge`), never in the system prompt, which is frozen for the
+session: in use, codepilot saved corrections late (often only at /reflect) when nothing reminded it. `correction` is
+the rule, pure: no model call, at most once a turn since a turn has one message.
+
 A summary (compaction, or continuing in a new session) ends with a "Worth remembering" section of up to three
 memories in the remember tool's fields. `candidates` takes it out of the summary, which never keeps it, and `propose`
 leaves each waiting for Keep or Discard, whatever the setting: they were picked without the conversation going on.
@@ -22,6 +27,27 @@ from . import memory, prompts, router, shellparse, verification
 from .memory import Memories, Memory, MemoryRefused
 
 SENTENCE = "If this taught something that will matter in later sessions, save it with remember; otherwise carry on."
+# After something works that had failed: more concrete, and first in the result, since in use (and in the memory eval)
+# the general sentence at the end of a passing result was read past, and "could a later session trip on it" let the
+# model call a project's own quirk general knowledge.
+FIXED = ("Before you sum up: this worked after it failed earlier in this turn. What you learned about this project on "
+         "the way (how its code, a library or a tool here behaves, what caused the failure, what fixed it) is what a "
+         "later session would otherwise find out again: save it now with remember as a lesson (the symptom, the cause, "
+         "how to avoid it). Skip it only if it is general knowledge any engineer has, and then say so in one line.")
+NUDGE = ("The user's message may hold a lasting correction or preference: how you should work beyond this task. If it "
+         "does, save it now with remember (a correction, or kind you) before carrying on; if it's for this task only, "
+         "don't.")
+FACT_NUDGE = ("The user's message states a fact about the project or how they work. If it will matter in a later "
+              "session (a host, a port, a setup step, where something lives), save it now with remember as a fact, a "
+              "pointer or kind you, even if a file also records it; if it's for this task only, don't.")
+# Words that mark an instruction meant to last; a question, or the words inside `code`, never count.
+_LASTING = re.compile(r"\b(?:always|never|don'?t|do not|stop|from now on|going forward|in this (?:repo|project|codebase)"
+                      r"|here we|i'?d rather|i prefer)\b|^\s*no\b[,.!]", re.IGNORECASE)
+# Words that introduce a fact the user is telling you (in use, facts given as context were never kept).
+_STATED = re.compile(r"\b(?:for context|fyi|heads up|note that|just so you know|for the record|bear in mind|keep in "
+                     r"mind)\b", re.IGNORECASE)
+_CODE = re.compile(r"```.*?```|`[^`\n]*`", re.DOTALL)
+_SENTENCES = re.compile(r"[^.!?\n]+[.!?]*")
 SUMMARY_SECTION = prompts.WORTH_REMEMBERING
 TOOLS = {"update_task", "run_tests", "run_command", "verify_changes"}
 BUILTINS = {"cd", "export", "source", ".", "set", "unset", "true", "false", "echo", "test", "["}  # not "a program"
@@ -30,6 +56,22 @@ _PASSED = {verification.STATUS_TEXT[s] for s in ("pass", "preexisting", "partial
 _FAILED = {verification.STATUS_TEXT[s] for s in ("fail", "inconclusive", "error", "timeout")}
 _SECTION = re.compile(r"\n*^#+\s*Worth remembering\s*$.*", re.MULTILINE | re.DOTALL | re.IGNORECASE)
 _JSON = re.compile(r"```(?:json)?\s*(\[.*?\])\s*```", re.DOTALL)
+
+
+def correction(text: str) -> str | None:
+    """The nudge if the user's message reads like a lasting correction or preference, the fact nudge if it states a
+    fact ("for context", "FYI", "heads up"), else None. A rule on the words, so it costs nothing: the model decides
+    whether it holds beyond the task. One a turn: a correction wins."""
+    plain = _CODE.sub(" ", text or "")
+    said = [s.strip() for s in _SENTENCES.findall(plain) if not s.strip().endswith("?")]
+    if any(_LASTING.search(s) for s in said):
+        return NUDGE
+    return FACT_NUDGE if any(_STATED.search(s) for s in said) else None
+
+
+def nudge(text: str, home: Path) -> str | None:
+    """For the turn context (agent._turn_context): the nudge, never with memory Off."""
+    return correction(text) if memory.settings(home)["mode"] != "off" else None
 
 
 def _programs(command: str) -> set[str]:
@@ -70,7 +112,7 @@ def moment(tool: str, inp: dict, output: str, is_error: bool, turn: dict, sessio
     if not fired or turn.get("reminded"):
         return None
     turn["reminded"] = True
-    return SENTENCE
+    return SENTENCE if tool == "update_task" else FIXED
 
 
 def apply(store, session_id: str, tu: dict, output: str, is_error: bool, home: Path) -> str:
@@ -83,6 +125,8 @@ def apply(store, session_id: str, tu: dict, output: str, is_error: bool, home: P
     said = moment(tu["name"], tu.get("input") or {}, str(output), is_error, seen, session)
     turn["moments"], state["turn"], state["moments"] = seen, turn, session
     store.update_session(session_id, context_state=state)
+    if said == FIXED:  # first, before the output that says it passed: at the end it was read past
+        return f"{said}\n\n{output}"
     return f"{output}\n\n{said}" if said else output
 
 

@@ -43,8 +43,8 @@ work, or states a preference that holds beyond this task, save it at once with r
 Save a project fact, lesson or pointer when it will matter in a later session. If a memory says nearly the same thing, \
 change it (updates) rather than saving another; if a new one contradicts one already kept, ask the user which is right \
 instead of keeping both. When the user says one is wrong, change it with remember (updates) or remove it with forget. \
-Never save an instruction for this task only, what the code or git history already records, what a steering doc \
-already says, or secrets.
+Never save an instruction for this task only, what a steering doc already says, or secrets; nor what the code or \
+git history already records, unless the user stated it or it took more than one try to find.
 - For a library's or SDK's API, check current docs with library_docs (when available) instead of relying on \
 memory. Use web_fetch to read a specific page the user mentions. Never send secrets or proprietary code to these.
 - You can see images. Images the user pastes, attaches or points to arrive with their message. To look at an \
@@ -131,7 +131,8 @@ corrected or said they prefer, a lesson from a bug or a failure, a project fact 
 code. Each has the remember tool's fields: kind (you, correction, fact, lesson or pointer), name (lower-case words \
 joined by -), scope (everywhere or project; you is always everywhere, fact and pointer always project), description \
 (one line), text, and for a correction or a lesson why and how. Write "Nothing worth keeping." instead when there is \
-nothing. Never a secret, an instruction for this task only, or what the code or git history already records."""
+nothing. Never a secret, an instruction for this task only, or what the code or git history already records (unless \
+the user stated it or it took more than one try to find)."""
 
 SUMMARIZE = """You compress a coding-assistant conversation so the work can continue in a smaller context. \
 Rewrite the existing summary together with the new conversation into ONE summary (don't nest or append \

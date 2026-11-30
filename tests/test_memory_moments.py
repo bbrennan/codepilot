@@ -11,6 +11,7 @@ from codepilot.agent import Agent
 from codepilot.memory import Memories
 
 S = memory_moments.SENTENCE
+F = memory_moments.FIXED  # after something works that had failed
 OK = "exit code 0\n3 passed"
 BAD = "exit code 1\n1 failed, 2 passed"
 
@@ -37,7 +38,7 @@ def test_tests_passing_after_they_failed_in_the_same_turn():
     turn, sess = fresh()
     assert memory_moments.moment("run_tests", {}, OK, False, turn, sess) is None  # passing with no failure before
     assert memory_moments.moment("run_tests", {}, BAD, False, turn, sess) is None
-    assert memory_moments.moment("run_tests", {}, OK, False, turn, sess) == S
+    assert memory_moments.moment("run_tests", {}, OK, False, turn, sess) == F
 
 
 def test_a_failure_in_an_earlier_turn_doesnt_count():
@@ -50,7 +51,7 @@ def test_a_command_that_works_after_the_same_program_failed():
     turn, sess = fresh()
     assert memory_moments.moment("run_command", {"command": "make e2e"}, BAD, False, turn, sess) is None
     assert memory_moments.moment("run_command", {"command": "ls"}, OK, False, turn, sess) is None  # another program
-    assert memory_moments.moment("run_command", {"command": "make e2e-setup && make e2e"}, OK, False, turn, sess) == S
+    assert memory_moments.moment("run_command", {"command": "make e2e-setup && make e2e"}, OK, False, turn, sess) == F
 
 
 def test_verify_passing_after_it_failed_in_the_session():
@@ -59,7 +60,7 @@ def test_verify_passing_after_it_failed_in_the_session():
     passed = "Verified pending change #4: pass (3s, on a copy of the workspace; nothing was applied)."
     assert memory_moments.moment("verify_changes", {}, passed, False, turn, sess) is None
     assert memory_moments.moment("verify_changes", {}, failed, False, turn, sess) is None
-    assert memory_moments.moment("verify_changes", {}, passed, False, {}, sess) == S  # a later turn: the session's
+    assert memory_moments.moment("verify_changes", {}, passed, False, {}, sess) == F  # a later turn: the session's
 
 
 def test_at_most_once_a_turn():
@@ -95,7 +96,7 @@ def test_the_sentence_ends_the_result_of_the_tool_that_marked_it(cfg, store, rep
                                      [tool_use("c2", "run_command", command=work)], [{"text": "Done."}]])
     second = llm.calls[2]["messages"][-1]["content"][0]["toolResult"]["content"][-1]["text"]
     first = llm.calls[1]["messages"][-1]["content"][0]["toolResult"]["content"][-1]["text"]
-    assert second.endswith(S) and S not in first
+    assert second.startswith(F) and F not in first  # first: at the end of a passing result it was read past
 
 
 def test_no_sentence_with_memory_off(cfg, store, repo):
@@ -103,7 +104,7 @@ def test_no_sentence_with_memory_off(cfg, store, repo):
     fail = "python -c \"import sys; sys.exit(1)\""
     llm, _ = _run(cfg, store, repo, [[tool_use("c1", "run_command", command=fail)],
                                      [tool_use("c2", "run_command", command="python -c 1")], [{"text": "Done."}]])
-    assert S not in str(llm.calls[2]["messages"][-1])
+    assert F not in str(llm.calls[2]["messages"][-1])
 
 
 def test_the_system_prompt_is_unchanged_by_a_moment(cfg, store, repo):

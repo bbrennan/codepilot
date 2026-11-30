@@ -73,6 +73,22 @@ uv run codepilot bench compare bench/results/*-normal/results.json bench/results
 A tiny pretend window forces pruning and summarising mid-task. If the pass rate holds, compaction isn't
 losing what matters.
 
+## Does codepilot keep the right memories?
+
+```bash
+uv run codepilot bench memory [--repeat 3] [--tasks lesson,facts] [--tier main]
+```
+
+For when you change how codepilot learns (the memory rule block, the moment sentences, the nudge, `/reflect`). Each
+fixture in `bench/memory/*.json` is a small project and a few messages from you, with the memories it plants: a
+correction said in passing, a fact given as context, the lesson of a bug it has to fix, and a session where nothing
+is worth keeping. The real model works through the messages in a temporary home and folder, with edits applied and
+only safe commands approved, as `bench run` does. After each message the eval reads the memory files and counts each
+planted memory as **on time** (kept by the end of its message), **late**, or **missed**, and any memory that matches
+nothing planted (or matches a `needless` entry, such as an instruction for that task only) as **needless**. The
+report lists what was kept in each run. It is a measurement, not a gate: it always exits 0. Add a fixture with
+`files`, `turns` and `expect` (`what`, the `kinds` that count, the `turn`, and `any` or `all` words that find it).
+
 ## Options (`codepilot bench run`)
 
 | Option | Default | Meaning |
