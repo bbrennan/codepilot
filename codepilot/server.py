@@ -32,8 +32,9 @@ from starlette.websockets import WebSocket
 from starlette.routing import Mount, Route, WebSocketRoute
 
 from .http_input import HANDLERS, json_body
-from . import (checkpoints, checks, diagnostics, folders, github, gitkeep, gitwork, images, mentions, models, modes,
-               notebook_routes, plans, replace, skills, spec_runs, specs, steering, textfile, traces, uploads, verification, version)
+from . import (checkpoints, checks, diagnostics, folders, github, gitkeep, gitwork, images, memory, memory_routes,
+               mentions, models, modes, notebook_routes, plans, replace, skills, spec_runs, specs, steering, textfile,
+               traces, uploads, verification, version)
 from .agent import Agent, history_events
 from .config import TIER_CHOICES, TIERS, Config
 from .static_files import RevalidatedStaticFiles, versioned_links
@@ -1141,6 +1142,26 @@ def create_app(cfg: Config, store: Store | None = None, agent: Agent | None = No
         data = await json_body(request)
         return await run_in_threadpool(notebook_routes.edit, ctx, data, store)
 
+    def memory_route(handler):
+        """memory_routes.py: a refusal is a 400 with why, an unknown session a 404; file work off the event loop."""
+        async def wrapped(request: Request) -> Response:
+            data = await json_body(request) if request.method in ("POST", "PUT") else {}
+            try:
+                got = await run_in_threadpool(handler, request, data)
+            except memory.MemoryRefused as exc:
+                return err(f"{str(exc)[:1].upper()}{str(exc)[1:]}.")
+            except KeyError:
+                return err("No such session", 404)
+            return got if isinstance(got, Response) else JSONResponse(got)
+        return wrapped
+
+    memory_list = memory_route(lambda r, d: memory_routes.listing(cfg.home, store, r.path_params["sid"]))
+    memory_act = memory_route(lambda r, d: memory_routes.act(cfg.home, store, r.path_params["sid"], d))
+    memory_file = memory_route(lambda r, d: memory_routes.write_file(cfg.home, store, r.path_params["sid"], d)
+                               if r.method == "PUT"
+                               else memory_routes.read_file(cfg.home, store, r.path_params["sid"], r))
+    memory_mode = memory_route(lambda r, d: memory_routes.set_mode(cfg.home, d))
+
     def raw_file(request: Request) -> Response:  # blocking I/O: runs in a worker thread
         """An image from the workspace, for Markdown previews and the image viewer. Images only, and served
         so it can never run script in this page's origin (an SVG can carry script)."""
@@ -1281,16 +1302,6 @@ def create_app(cfg: Config, store: Store | None = None, agent: Agent | None = No
             return {"path": in_folder(ctx, repo, path), "gone": done["gone"], "trash_id": trash_id}
         return await git_action(request, act)
 
-    async def notes(request: Request) -> Response:
-        sess = store.get_session(request.path_params["sid"])
-        if not sess.repo:
-            raise ToolError("No workspace open in this session yet.")
-        if request.method == "PUT":
-            data = await json_body(request)
-            path = store.notes_path(sess.repo)
-            path.write_text(data.get("notes", ""))
-        return JSONResponse({"notes": store.read_notes(sess.repo), "path": str(store.notes_path(sess.repo))})
-
     async def run(request: Request) -> Response:
         """User-initiated test/eval run from the UI (no model involved)."""
         sid = request.path_params["sid"]
@@ -1389,7 +1400,10 @@ def create_app(cfg: Config, store: Store | None = None, agent: Agent | None = No
         Route("/api/sessions/{sid}/steering", steering_list),
         Route("/api/sessions/{sid}/steering", steering_create, methods=["POST"]),
         Route("/api/steering/global", steering_global, methods=["GET", "PUT"]),
-        Route("/api/sessions/{sid}/notes", needs_workspace(notes), methods=["GET", "PUT"]),
+        Route("/api/sessions/{sid}/memory", memory_list, methods=["GET"]),
+        Route("/api/sessions/{sid}/memory", memory_act, methods=["POST"]),
+        Route("/api/sessions/{sid}/memory/file", memory_file, methods=["GET", "PUT"]),
+        Route("/api/memory/settings", memory_mode, methods=["PUT"]),
         Route("/api/sessions/{sid}/run", needs_workspace(run), methods=["POST"]),
         Route("/api/proposals/{pid:int}/{action:str}", proposal_action, methods=["POST"]),
     ]

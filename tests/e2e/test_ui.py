@@ -196,13 +196,7 @@ def test_slash_menu_and_compact(page, server, session):
     assert "summarised" in page.locator("#ctxText").text_content()
 
 
-def test_workspace_notes_save(page, server, session):
-    open_app(page)
-    page.click("[data-view=memory]")
-    page.fill("#notesBox", "- tests need make db-up first")
-    page.click("#saveNotes")  # straight away: typing before the saved notes load must not be lost
-    page.locator(".toast", has_text="Notes saved").wait_for()
-    assert "make db-up" in server.store.read_notes(str(server.repo))
+# (Workspace notes became memories: Add memory in the Memory view is tested in test_memory_ui.py.)
 
 
 # -- models, modes, sessions, theme ---------------------------------------------------------------

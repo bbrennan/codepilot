@@ -46,14 +46,42 @@ One branch and PR per numbered task, in this order, each merged before the next 
     added folder's memories not given; the system prompt and tool list byte-identical across a turn that saves; the
     model not told again of its own change; the next turn names a forget, a change and another session's save, once;
     Off and On mid-session told in the turn context, the system prompt unchanged)_
-- [ ] 3. Every memory in the chat and in the Memory view (`feature/memory-view`)
+- [x] 3. Every memory in the chat and in the Memory view (`feature/memory-view`)
   - Test first (unit, Playwright): the chat line with its scope, and Show, Edit, Move, Forget, Undo; a global memory
     seen from a second folder; the "memories read" chip; Ask first's
     Keep and Discard; the mode switch; the Memory view's list, search, Add memory, stale marks; keyboard and the
     audit; the sidebar at 200px.
-  - `static/memories.js` (new), `memoryview.js` (the notes section replaced), `server.py` (the endpoints),
-    `index.html`, `a11y.js`, `app.css`; `docs/usage.md`, `docs/configuration.md` (the settings file).
+  - `static/memories.js` (new), `memoryview.js` (the notes section replaced), `codepilot/memory_routes.py` (new: the
+    endpoints), `server.py` (routing them; the `notes` endpoint removed), `memory.py` (change ids, Ask first,
+    a file saved from the editor), `memory_tools.py` (Ask first, events kept for a reload), `agent.py`
+    (`history_events`: wiring), `store.py` (`read_notes` removed), `app.js` (the event, `/remember`, `tab.outside`),
+    `steps.js`, `tabstate.js`, `linesel.js`, `index.html`, `a11y.js`, `app.css`; `docs/usage.md`,
+    `docs/architecture.md`, `docs/configuration.md` (the settings file, with task 2).
   - _Requirements: 1.3, 1.8, 2.5, 4.1, 4.2, 4.3, 4.4, 4.5_
+  - _Tests: tests/test_memory.py (each change recorded by id and undone once; four hostile ids; forget, move and undo
+    recorded; Ask first waits until kept, with its session; discard saves nothing; checked when proposed and when kept;
+    a proposal that updates another; a project's proposals only in that folder; a file saved from the editor with
+    history and Undo; a file changed since refused unless forced; a broken file kept and shown bad; no such file or a
+    bad name refused); tests/test_memory_tools.py (Ask first waits and saves nothing; a refusal said at once; a reload
+    draws each line after its step; an undone change undone, a forgotten one gone, a waiting one kept or discarded);
+    tests/test_memory_routes.py (the list, global then project, with stale marks and no paths; a global memory seen
+    from another folder; no folder, global only; a bad file with its reason; left out counted; notes imported when the
+    list is asked for; add, and four refusals with why; unknown fields ignored; move, forget, undo once; undo of
+    codepilot's change; five bad actions; Keep and Discard; the mode set and listed, 403 without the header; a file
+    read and saved with history, 409 when changed, Undo; three files that aren't memories never read; 24 hostile
+    names and scopes, never a 500; an unknown session, bad JSON; the notes endpoint gone and a notes file still
+    imported); tests/test_server.py (the full flow lists memories); tests/e2e/test_memory_ui.py (the line with its
+    scope and actions, in place of its step, after a reload too; Forget then Undo restores the file exactly; Move both
+    ways; no Move for a fact; Show and Edit, saved with history, no @; an update and its Undo; codepilot's forget and
+    Undo; a refused secret has no line and its step says why; lines after a reload as they are now; the read chip,
+    in place of its step; the mode switch saved and pressed; Ask first's Keep and Discard; Off keeps nothing; the view
+    by scope and kind with counts and the stale mark; a row opens to the whole memory, Forget with Undo; search
+    survives a redraw; Add memory, its kind's fields, the name from the description, a refusal said; `/remember`
+    fills it in; a global memory from a second folder, a project one not; waiting ones kept from the view; a bad file
+    with its reason; left out said; rows by keyboard and the audit; the view within a 200 and a 320px sidebar; a long
+    Memory view that takes focus shows a ring);
+    tests/e2e/test_memory_view_ui.py, test_commands_ui.py, test_copy_ui.py, test_ui.py (the notes box and path
+    tests moved to memories)_
 - [ ] 4. Learning at the moments that teach (`feature/memory-moments`)
   - Test first (unit, Playwright): each moment's sentence, once per turn; none without one; `/reflect` and the button;
     compaction's candidates parsed into pending and shown with Keep and Discard; handoff the same. The manual check
