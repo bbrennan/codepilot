@@ -26,7 +26,9 @@ Everything lives in `~/.codepilot/` (or `CODEPILOT_HOME`), unencrypted, readable
 
 - `codepilot.db`: sessions, full conversation history (including code excerpts and command output),
   proposals, token usage
-- `notes/`: per-workspace notes
+- `memory/`: what codepilot learned about you and each folder, one Markdown file per memory, with the versions
+  before each change in `.history/` (see [Memory](usage.md#memory))
+- `notes/`: per-workspace notes from before memories, kept as `<folder>-<hash>.imported.md` once imported
 - `scratch/`: the assistant's throwaway scripts
 
 Delete a session in the UI to remove its history, or delete the folder to remove everything. API keys are
@@ -205,7 +207,9 @@ See [benchmark.md](benchmark.md#how-a-task-runs).
 
 - Put keys in `.env` (git-ignored), never in `.env.example`, code or chat.
 - Skills tell the assistant to write `<REDACTED>` instead of secret values in repros and logs, and
-  `remember` is instructed never to store secrets. Neither is a guarantee: avoid pasting secrets into chat.
+  `remember` refuses a memory that matches the same patterns the logs redact (keys, tokens, passwords as
+  `password: …`, credentials in URLs, email addresses), saying what matched. Neither is a guarantee: avoid pasting
+  secrets into chat.
 - Install `gitleaks` so `run_checks` can scan for committed secrets.
 
 ## Reporting a vulnerability

@@ -92,8 +92,9 @@ and keep at most five memories.
 memories, shown for you to keep or discard.
 3.5 codepilot SHALL update a memory that says nearly the same thing instead of saving another, and SHALL say which it
 updated.
-3.6 codepilot SHALL not save: an instruction for the task at hand only, what the code or git history already records,
-or what a steering doc already says.
+3.6 codepilot SHALL not save: an instruction for the task at hand only, or what a steering doc already says; nor what
+the code or git history already records, unless you stated it or it took more than one try to find (in use, every
+session tripped on a command a Makefile records).
 
 ## 4. You see and control every memory
 

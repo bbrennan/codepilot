@@ -2,6 +2,8 @@
 
 from uihelpers import open_app
 
+from codepilot.memory import Memories
+
 
 def run(page, text):
     page.fill("#input", text)
@@ -59,9 +61,13 @@ def test_undo_remember_and_export(page, server, session):
     page.get_by_text("restored").first.wait_for()
     assert "a - b" in (server.repo / "agent/core.py").read_text()
 
-    run(page, "/remember tests need make db-up first")
-    page.locator(".toast", has_text="Saved to this folder's notes").wait_for()
-    assert "- tests need make db-up first" in server.store.read_notes(str(server.repo))
+    run(page, "/remember tests need make db-up first")  # Add memory, filled in: you choose its kind and where
+    page.locator("#memAddForm [name=text]").wait_for()
+    page.click("#memAddSave")
+    page.locator(".toast", has_text="Remembered tests-need-make-db-up-first").wait_for()
+    got = Memories(server.cfg.home, server.repo).get("tests-need-make-db-up-first")
+    assert (got.kind, got.scope, got.text) == ("fact", "project", "tests need make db-up first")
+    page.click("[data-view=explorer]")
 
     with page.expect_download() as dl:
         run(page, "/export")

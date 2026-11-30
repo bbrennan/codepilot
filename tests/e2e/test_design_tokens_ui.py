@@ -8,7 +8,7 @@ RADII = {0, 4, 6, 10, 999}  # tags · buttons and cards · panels and popovers �
 
 # Every px font size and corner radius declared in app.css, with the rule that declares it.
 DECLARED = """() => {
-  const sheet = [...document.styleSheets].find((s) => (s.href || '').endsWith('/static/app.css'));
+  const sheet = [...document.styleSheets].find((s) => (s.href || '').split('?')[0].endsWith('/static/app.css'));
   const out = { font: [], radius: [], undefined: [] };
   const walk = (rules) => { for (const r of rules) {
     if (r.cssRules) walk(r.cssRules);
@@ -109,7 +109,7 @@ CONTRAST = """(theme) => {
   const surfaces = ['--bg-0', '--bg-1', '--bg-2', '--bg-3', '--bg-4'];
   for (const t of ['--muted', '--ok', '--warn', '--err', '--info', '--accent']) for (const s of surfaces) check(t, s, 4.5);
   for (const s of surfaces.slice(0, 4)) check('--faint', s, 3);
-  const sheet = [...document.styleSheets].find((s) => (s.href || '').endsWith('/static/app.css'));
+  const sheet = [...document.styleSheets].find((s) => (s.href || '').split('?')[0].endsWith('/static/app.css'));
   const fills = new Map();  // selector -> its background, for rules that put --accent-fg text on a fill
   const rules = []; const walk = (rs) => { for (const r of rs) { if (r.cssRules) walk(r.cssRules); if (r.style) rules.push(r); } };
   walk(sheet.cssRules);
@@ -133,7 +133,7 @@ def test_text_tokens_meet_contrast_in_both_themes(page, server, session):
 
 def test_the_two_light_theme_blocks_stay_identical(page, server, session):
     open_app(page)
-    blocks = page.evaluate("""() => { const sheet = [...document.styleSheets].find((s) => (s.href || '').endsWith('/static/app.css'));
+    blocks = page.evaluate("""() => { const sheet = [...document.styleSheets].find((s) => (s.href || '').split('?')[0].endsWith('/static/app.css'));
       const out = {}; const walk = (rs) => { for (const r of rs) { if (r.cssRules) walk(r.cssRules);
         if (r.selectorText === ':root:not([data-theme="dark"])' || r.selectorText === ':root[data-theme="light"]') out[r.selectorText] = r.style.cssText; } };
       walk(sheet.cssRules); return out; }""")

@@ -25,8 +25,8 @@ from . import skills as skills_mod
 
 READ_ONLY_BLOCK = {"propose_edit", "write_scratch", "run_command", "run_tests", "run_checks", "verify_changes"}
 # A tool that proposes changes through another is off wherever that one is (custom modes too): edit_notebook proposes
-# through propose_edit.
-BLOCKED_TOGETHER = {"propose_edit": {"edit_notebook"}}
+# through propose_edit. forget changes memories as remember does, so a mode without remember can't forget either.
+BLOCKED_TOGETHER = {"propose_edit": {"edit_notebook"}, "remember": {"forget"}}
 
 
 @dataclass

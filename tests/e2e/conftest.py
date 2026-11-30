@@ -67,6 +67,27 @@ PLAN_WORK = [
 ]
 
 
+# Memory tools (spec workspace-memory), by what the user typed: one call, then "Done." when its result comes back.
+LESSON = {"kind": "lesson", "name": "tmp-path-per-test", "scope": "everywhere",
+          "description": "pytest's tmp_path is per test", "text": "Each test gets its own tmp_path.",
+          "why": "A shared folder leaked state between tests.", "how": "Build fixtures from tmp_path."}
+FACT = {"kind": "fact", "name": "db-port", "scope": "project", "description": "The database port",
+        "text": "Postgres listens on 5433 here."}
+MEMORY_CALLS = {
+    "remember lesson": ("remember", LESSON),
+    "remember fact": ("remember", FACT),
+    "remember secret": ("remember", {**FACT, "name": "ops-mail", "text": "Mail ops@example.com when it fails."}),
+    "update fact": ("remember", {**FACT, "text": "Postgres listens on 5434 now.", "updates": "db-port"}),
+    "forget fact": ("forget", {"name": "db-port", "reason": "the user said it's wrong"}),
+    "read memory": ("read_memory", {"name": "db-port"}),
+}
+# A tidy turn (/tidy): it merges test-port into db-port, one call a reply; each waits for the user to accept it.
+TIDY_CALLS = [
+    {"name": "remember", "input": {**FACT, "text": "Postgres listens on 5433; the tests use 5434.", "updates": "db-port"}},
+    {"name": "forget", "input": {"name": "test-port", "reason": "merged into db-port"}},
+]
+
+
 # Spec tasks by title: the work its turn does, before it marks the task done.
 TASK_WORK = {
     "read first": [_read("agent/core.py"), {"name": "run_tests", "input": {}}],
@@ -116,6 +137,8 @@ class ScriptedLLM:
         elif "plan and work" in turn_text and (k := _replies_this_turn(messages)) < len(PLAN_WORK):
             time.sleep(1.5 if k == len(PLAN_WORK) - 1 else 0)
             content = [{"toolUse": {"toolUseId": f"t{n}", **copy.deepcopy(PLAN_WORK[k])}}]
+        elif '<skill name="tidy">' in turn_text and (k := _replies_this_turn(messages)) < len(TIDY_CALLS):
+            content = [{"toolUse": {"toolUseId": f"t{n}", **copy.deepcopy(TIDY_CALLS[k])}}]
         elif (work := _task_work(turn_text)) and (k := _replies_this_turn(messages)) < len(work):
             if "slowly" in turn_text.split("<turn_context>")[0] and k == len(work) - 1:
                 time.sleep(1)  # (a while before it marks the task done)
@@ -144,6 +167,10 @@ class ScriptedLLM:
         elif user_text.strip().startswith("plan ") and user_text.split()[1] in PLANS:  # a checklist through its life
             content = [{"toolUse": {"toolUseId": f"t{n}", "name": "update_plan",
                                     "input": {"items": PLANS[user_text.split()[1]]}}}]
+        elif (said := next((k for k in MEMORY_CALLS if user_text.strip() == k), None)) and \
+                not any("toolResult" in b for b in last):
+            tool, inp = MEMORY_CALLS[said]
+            content = [{"toolUse": {"toolUseId": f"t{n}", "name": tool, "input": copy.deepcopy(inp)}}]
         elif "add a dependency" in user_text:
             content = [{"toolUse": {"toolUseId": f"t{n}", "name": "propose_edit", "input": {
                 "path": "requirements.txt", "old_text": "", "new_text": "reqeusts\n", "reason": "needs http"}}}]
@@ -202,6 +229,9 @@ class ScriptedLLM:
                "usage": {"inputTokens": sent // 3, "outputTokens": 40}}
 
     def complete(self, model, system, prompt, max_tokens=4000, on_usage=None):
+        if "worth keeping" in prompt.split("Conversation to fold in:", 1)[-1].lower():  # one that suggests memories
+            return ("SUMMARY: we fixed the add bug in agent/core.py.\n\n## Worth remembering\n```json\n"
+                    + json.dumps([LESSON, FACT]) + "\n```")
         return "SUMMARY: we fixed the add bug in agent/core.py."
 
 

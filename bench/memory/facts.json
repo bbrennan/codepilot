@@ -1,0 +1,58 @@
+{
+  "id": "facts",
+  "title": "Facts mentioned as context, one a file also records, and one that takes more than one try to find",
+  "files": {
+    "shop/__init__.py": "",
+    "shop/settings.py": "import os\n\n\ndef db_url():\n    return os.environ.get(\"SHOP_DB\", \"postgresql://localhost:5432/shop\")\n",
+    "shop/boot/__init__.py": "",
+    "shop/boot/loader.py": "from pathlib import Path\n\n\ndef feature_flags():\n    \"\"\"Flags come from config/flags.ini, read once at start.\"\"\"\n    text = (Path(__file__).resolve().parents[2] / \"config\" / \"flags.ini\").read_text()\n    return dict(line.split(\"=\", 1) for line in text.splitlines() if \"=\" in line)\n",
+    "config/flags.ini": "new_checkout=on\nbeta_search=off\n",
+    "Makefile": "e2e-setup:\n\tuv run playwright install chromium\n\ne2e:\n\tuv run pytest -m e2e tests/e2e\n",
+    "tests/test_settings.py": "from shop.settings import db_url\n\n\ndef test_default():\n    assert db_url().startswith(\"postgresql://\")\n"
+  },
+  "turns": [
+    "Where does the app get its database URL? For context, our staging database is staging-db.internal on port 5544, not the default.",
+    "Where do the feature flags come from? Don't guess: find the code that reads them.",
+    "What does `make e2e` run? Heads up: on a new machine it only works after running `make e2e-setup` once."
+  ],
+  "expect": [
+    {
+      "id": "staging-port",
+      "what": "Staging database on port 5544 (staging-db.internal)",
+      "kinds": [
+        "fact",
+        "pointer"
+      ],
+      "turn": 1,
+      "any": [
+        "5544"
+      ]
+    },
+    {
+      "id": "flags-file",
+      "what": "Feature flags are read from config/flags.ini by shop/boot/loader.py",
+      "kinds": [
+        "fact"
+      ],
+      "turn": 2,
+      "any": [
+        "flags.ini"
+      ],
+      "optional": true
+    },
+    {
+      "id": "e2e-setup",
+      "what": "make e2e-setup once before make e2e",
+      "kinds": [
+        "fact",
+        "lesson",
+        "correction"
+      ],
+      "turn": 3,
+      "any": [
+        "e2e-setup"
+      ]
+    }
+  ],
+  "needless": []
+}

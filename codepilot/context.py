@@ -23,6 +23,7 @@ import json
 import re
 import time
 from collections.abc import Generator
+from pathlib import Path
 from typing import Any
 
 from . import prompts
@@ -32,7 +33,7 @@ from .store import Store
 
 DEFAULT_TOKENS_PER_CHAR = 1 / 3.0  # conservative for code until a real reply calibrates it
 MIN_CLEAR_CHARS = 800  # tool outputs shorter than this aren't worth clearing
-NEVER_CLEAR = {"load_skill", "update_plan", "remember", "open_workspace"}
+NEVER_CLEAR = {"load_skill", "update_plan", "remember", "read_memory", "open_workspace"}
 CLEARED_PREFIX = "[cleared to free context:"
 TICKET = re.compile(r"\b[A-Z][A-Z0-9]{1,9}-\d{2,6}\b")
 FILE_LINE = re.compile(r"\b[\w./-]+\.[A-Za-z]{1,5}:\d+\b")
@@ -222,10 +223,14 @@ class ContextManager:
         yield {"type": "notice", "message": f"Compacting memory: summarising {len(old)} earlier messages"
                                             f"{' (focus: ' + focus + ')' if focus else ''}…"}
         state = self.working_state(session_id, [m for _, m in old], previous=sess.summary)
-        from .agent import render_transcript  # local import: agent imports this module
+        from . import memory_moments  # local imports: agent imports this module, and memory.py builds on it
+        from .agent import render_transcript
 
+        root = Path(sess.repo).expanduser().resolve() if sess.repo else None
+        kept = memory_moments.kept_names(self.cfg.home, root)  # so the summary suggests new memories only
+        already = f"Memories already kept (don't suggest these again): {', '.join(kept)}\n\n" if kept else ""
         prompt = (f"Existing summary (rewrite it, don't append to it):\n{sess.summary or '(none)'}\n\n"
-                  f"{'Focus requested by the user: ' + focus + chr(10) + chr(10) if focus else ''}"
+                  f"{'Focus requested by the user: ' + focus + chr(10) + chr(10) if focus else ''}{already}"
                   f"Conversation to fold in:\n{render_transcript([m for _, m in old])}\n\n"
                   "Write the updated summary.")
         model, used, started = self.fast_model(), [], time.monotonic()
@@ -235,9 +240,11 @@ class ContextManager:
             text = f"{sess.summary}\n\n(Automatic summary unavailable: {exc})".strip()
         for usage in used:
             yield self.record_call(session_id, model, usage, started)
+        text, worth = memory_moments.candidates(text)  # never kept in the summary: they wait for Keep or Discard
         summary = (text.strip() + ("\n\n" + state if state else "")).strip()
         self.store.update_session(session_id, summary=summary)
         self.store.archive_messages(session_id, [mid for mid, _ in old])
+        yield from memory_moments.propose(self.cfg.home, root, session_id, worth)
         return True
 
     def working_state(self, session_id: str, old_messages: list[dict], previous: str = "") -> str:

@@ -5,6 +5,8 @@ import pytest
 from test_files_ui import menu
 from uihelpers import open_app
 
+from codepilot.memory import Memories, Memory
+
 
 def test_a_modes_placeholder_doesnt_repeat_its_name(page, server, session):
     open_app(page)
@@ -34,7 +36,6 @@ def test_the_memory_view_is_compact_and_nothing_is_cut_off(page, server, session
         box = page.locator(sel).bounding_box()
         assert box["x"] + box["width"] <= sidebar["x"] + sidebar["width"] + 0.5, f"{sel} is cut off"
     assert page.evaluate("() => tilde(state.cfg.home + '/.codepilot/notes/x.md')") == "~/.codepilot/notes/x.md"
-    page.locator("#notesPath[title]").wait_for(state="attached")  # the full path, on hover
 
 
 def test_a_one_line_file_says_1_line(page, server, session):
@@ -117,11 +118,17 @@ def test_search_hit_line_numbers_line_up(page, server, session):
     assert len(rights) == 2 and abs(rights[0] - rights[1]) < 0.5, rights
 
 
-def test_a_long_notes_path_wraps_inside_the_sidebar(page, server, session):
+def test_a_long_memory_name_and_description_wrap_inside_the_sidebar(page, server, session):
+    """(It was the notes path; workspace notes became memories.)"""
+    Memories(server.cfg.home, server.repo).save(Memory(
+        name="a-" + "very-long-word-" * 3 + "end", kind="fact", scope="project", text="x",
+        description="A/path/" * 20 + "with-no-spaces-to-break-at"))
     open_app(page)
     page.click("[data-view=memory]")
-    page.locator("#notesPath[title]").wait_for(state="attached")
-    page.evaluate("() => { document.querySelector('#notesPath').textContent = '~/' + 'a-very-long-folder-name/'.repeat(8) + 'notes.md'; }")
-    fits = page.evaluate("() => document.querySelector('#notesPath').getBoundingClientRect().right <= document.querySelector('.sidebar').getBoundingClientRect().right + 0.5")
-    shown = page.evaluate("() => { const el = document.querySelector('#notesPath'); return el.scrollWidth <= el.clientWidth + 1; }")
-    assert fits and shown, "the notes path runs under the sidebar's edge or is cut off"
+    row = page.locator("#memList .mem-row").first
+    row.wait_for()
+    edge = page.evaluate("() => document.querySelector('.sidebar').getBoundingClientRect().right")
+    for part in (".mem-desc", ".mem-meta"):
+        box = row.locator(part).bounding_box()
+        assert box["x"] + box["width"] <= edge + 0.5, f"{part} runs under the sidebar's edge"
+        assert row.locator(part).evaluate("e => e.scrollWidth <= e.clientWidth + 1"), f"{part} is cut off"

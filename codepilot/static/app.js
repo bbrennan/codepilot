@@ -90,7 +90,7 @@ function hydrateIcons(root = document) {
 }
 const TOOL_ICONS = { read_file: "eye", read_notebook: "eye", list_files: "files", search_code: "search", git: "branch", run_tests: "beaker", run_command: "terminal",
   propose_edit: "edit", edit_notebook: "edit", explore: "sparkle", update_plan: "list", open_workspace: "folderOpen", list_traces: "pulse", trace_outline: "pulse",
-  search_traces: "pulse", read_trace: "pulse", load_skill: "brain", remember: "brain", cloudwatch_logs: "server",
+  search_traces: "pulse", read_trace: "pulse", load_skill: "brain", remember: "brain", read_memory: "brain", forget: "brain", cloudwatch_logs: "server",
   write_spec: "list", update_task: "list" }; // spec steps: the Specs view's icon
 const EXT_COLORS = { py: "var(--syn-fn)", js: "var(--syn-type)", ts: "var(--syn-fn)", tsx: "var(--syn-fn)", jsx: "var(--syn-type)", json: "var(--syn-num)",
   md: "var(--muted)", yml: "var(--syn-var)", yaml: "var(--syn-var)", toml: "var(--syn-var)", go: "var(--syn-attr)", rs: "var(--syn-num)", sh: "var(--syn-str)",
@@ -355,7 +355,7 @@ async function checkDisk() {
   if (!state.sid || !state.workspace || disk.busy || document.hidden) return;
   diskOf(state.sid);
   const dirs = [...new Set([".", ...state.expanded, ...openAddedFolders()])].filter((p) => state.tree.has(p)); // (folders.js)
-  const tabs = state.tabs.filter((t) => t.kind === "file" && !t.global && t.content != null && t.mtime);
+  const tabs = state.tabs.filter((t) => t.kind === "file" && !t.global && !t.outside && t.content != null && t.mtime);
   if (!dirs.length && !tabs.length) return;
   disk.busy = true;
   try {
@@ -657,8 +657,9 @@ function renderFileTab(tab) {
   $("#fReload").onclick = async () => { tab.content = null; const id = tab.id; await openFile(tab.path); state.active = id; };
   $("#fEdit") && ($("#fEdit").onclick = () => editFile(tab.id));
   bindViewSwitch(tab);
-  if (tab.global || tab.readonly) { $("#fAdd").remove(); $("#fAsk").remove(); } // outside the workspace: @ can't reach it
+  if (tab.global || tab.outside || tab.readonly) { $("#fAdd").remove(); $("#fAsk").remove(); } // outside the workspace: @ can't reach it
   if (tab.global) $("#fReload").onclick = () => openGlobalSteering(tab.global, true);
+  if (tab.outside) $("#fReload").onclick = () => tab.outside.reload();
 }
 
 // ---------------------------------------------------------------- Markdown documents (preview)
@@ -740,13 +741,13 @@ function renderDocTab(tab) {
   $("#editor").innerHTML = `<div class="ed-bar"><span class="crumbs">${parts.slice(0, -1).map(esc).join(" › ")}${parts.length > 1 ? " › " : ""}<b>${esc(parts.at(-1))}</b></span>
       <span class="spacer"></span>${viewSwitch("preview")}
       ${tab.readonly ? `<span class="muted">read-only</span>` : `<button class="btn" id="fEdit" title="Edit this file">${icon("edit")}${lbl("Edit")}</button>`}
-      ${tab.global || tab.readonly ? "" : `<button class="btn" id="fAdd" title="Reference in chat">${icon("at")}${lbl("Add to chat")}</button>`}
+      ${tab.global || tab.outside || tab.readonly ? "" : `<button class="btn" id="fAdd" title="Reference in chat">${icon("at")}${lbl("Add to chat")}</button>`}
       <button class="btn ghost" id="fReload" title="Reload from disk">${icon("refresh")}</button></div>
     <div class="ed-scroll doc-scroll" id="edScroll"><article class="md-doc" id="docBody">${renderDoc(tab.content, dirOf(tab.path))}</article></div>`;
   bindViewSwitch(tab);
   $("#fEdit") && ($("#fEdit").onclick = () => editFile(tab.id));
   $("#fAdd") && ($("#fAdd").onclick = () => insertRef(tab.path));
-  $("#fReload").onclick = async () => { if (tab.global) return openGlobalSteering(tab.global, true); tab.content = null; const id = tab.id; await openFile(tab.path); state.active = id; };
+  $("#fReload").onclick = async () => { if (tab.outside) return tab.outside.reload(); if (tab.global) return openGlobalSteering(tab.global, true); tab.content = null; const id = tab.id; await openFile(tab.path); state.active = id; };
   if (tab.scroll) $("#edScroll").scrollTop = tab.scroll;
   $("#edScroll").onscroll = (e) => { tab.scroll = e.target.scrollTop; };
   renderMermaid($("#docBody"));
@@ -811,8 +812,8 @@ function renderEditTab(tab) {
 async function saveFile(tab, force = false) {
   if (!tab || tab.draft == null) return;
   try {
-    const d = tab.global
-      ? await api("/api/steering/global", { method: "PUT", body: { name: tab.global, content: tab.draft, base_mtime: tab.mtime, force } })
+    const d = tab.outside ? await tab.outside.save(tab, force) // memories.js: a memory's file
+      : tab.global ? await api("/api/steering/global", { method: "PUT", body: { name: tab.global, content: tab.draft, base_mtime: tab.mtime, force } })
       : await fsApi(tab.missing ? { op: "new_file", path: tab.path, content: tab.draft } // (tabstate.js: deleted since)
         : { op: "save", path: tab.path, content: tab.draft, base_mtime: tab.mtime, force });
     tab.content = tab.draft; tab.mtime = d.mtime; tab.missing = false; setDirty(tab);
@@ -948,7 +949,11 @@ const proposalsInFlight = new Set();
 async function proposalRequest(id, action) {
   if (proposalsInFlight.has(+id)) return null;
   proposalsInFlight.add(+id);
-  try { return await api(`/api/proposals/${id}/${action}`, { method: "POST" }); } finally { proposalsInFlight.delete(+id); }
+  try {
+    const r = await api(`/api/proposals/${id}/${action}`, { method: "POST" });
+    if (r.memory) window.memoryPromoted?.(r.memory); // memories.js: a promoted memory goes once its doc is applied
+    return r;
+  } finally { proposalsInFlight.delete(+id); }
 }
 async function proposalAction(p, action) {
   try {
@@ -1307,6 +1312,7 @@ function render(ev, replay) {
     case "attached": add(`<div class="attached">${ev.paths.map((p) => `<span data-path="${esc(p.split(":")[0])}" data-line="${esc(p.split(":")[1]?.split("-")[0] || "")}">${icon("file")} ${esc(p)}</span>`).join("")}</div>`); break;
     case "assistant": endText(); replyDone(add(`<div class="msg assistant">${md(ev.text)}</div>`), ev.text); break;
     case "skill": add(`<div class="skill-chip">${icon("sparkle")}skill: ${esc(ev.name)}</div>`); break;
+    case "memory": onMemoryEvent(ev, replay); break; // memories.js: "Remembered (…): …", or the chip for one read
     case "steering": endText(); add(`<div class="skill-chip steer-chip" title="Steering docs codepilot loaded for this">${icon("compass")}steering: ${esc(ev.names.join(", "))}${ev.file ? ` · for ${esc(ev.file)}` : ""}</div>`); break;
     case "text":
       if (!curText) { curText = add(`<div class="msg assistant"></div>`); curBuf = ""; }
@@ -1836,7 +1842,7 @@ function slashCommands() {
     { name: "init", args: "[foundation]", desc: "Draft non-obvious project conventions; /init foundation drafts Kiro foundation docs", run: initCommand },
     { name: "retry", desc: "Send your last message again", run: () => { const el = lastTurnBubble(); el ? retryFrom(el) : toast("Nothing to retry yet.", true); } },
     { name: "undo", desc: "Undo the last change you applied", run: undoCommand },
-    { name: "remember", args: "<fact>", desc: "Save a note codepilot reads in every session on this folder", run: rememberCommand },
+    { name: "remember", args: "<fact>", desc: "Add a memory: the form, filled in, to choose its kind and where", run: rememberCommand },
     { name: "export", desc: "Download this conversation as Markdown", run: exportCommand },
     { name: "terminal", desc: "Open a new terminal", run: () => newTerminal() },
     { name: "usage", desc: "Context, token usage and memory", run: () => setView("memory") },
@@ -1904,13 +1910,9 @@ async function undoCommand() {
     refreshProposalViews(p.id); loadGit(); reloadOpenFiles([p]); toast(`Undid #${p.id}; ${p.path} restored`);
   } catch (err) { toast(err.message, true); }
 }
-async function rememberCommand(fact) {
-  if (!fact) return toast("Usage: /remember <fact>, e.g. /remember tests need make db-up first", true);
-  if (!needFolder()) return;
-  const n = await api(`/api/sessions/${state.sid}/notes`);
-  const notes = (n.notes || "").replace(/\s*$/, "") + `\n- ${fact}\n`;
-  await api(`/api/sessions/${state.sid}/notes`, { method: "PUT", body: { notes: notes.replace(/^\n/, "") } });
-  toast("Saved to this folder's notes");
+function rememberCommand(fact) { // memories.js: Add memory, filled in, for you to choose its kind and where
+  if (!state.sid) return toast("Open a session first.", true);
+  memoryAdd(fact || "");
 }
 async function exportCommand() {
   if (!state.sid) return toast("Nothing to export yet.", true);

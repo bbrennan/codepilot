@@ -11,6 +11,7 @@ files Claude Code, Cursor, GitHub Copilot and others use, with each tool's own r
 - [When a doc applies: inclusion modes](#when-a-doc-applies-inclusion-modes)
 - [Writing good steering](#writing-good-steering)
 - [The Steering view](#the-steering-view)
+- [Promoting a memory](#promoting-a-memory)
 - [Other tools' files](#other-tools-files)
 - [How it works](#how-it-works)
 
@@ -106,6 +107,32 @@ In chat:
 - type `#` to attach a steering doc to a message;
 - a **steering: name** chip shows whenever docs load, including "for agent/core.py" when a `fileMatch`
   doc kicked in.
+
+## Promoting a memory
+
+A [memory](usage.md#memory) that has proved itself can become a steering doc, so it is versioned with the code and
+every tool that reads the repo gets it. In the Memory view, open the memory and click **Promote**. The doc is named
+after the memory, `auto`, with the memory's description, so codepilot loads it when the task matches:
+
+```markdown
+---
+inclusion: auto
+description: The e2e tests need make e2e-setup once
+---
+
+# The e2e tests need make e2e-setup once
+
+Run make e2e-setup once on a new machine before make e2e.
+```
+
+- **A project memory** becomes `.codepilot/steering/<name>.md`, proposed as a change you review in Review, like any
+  other. When you apply it, the memory is forgotten; the toast offers Undo, which brings the memory back (undo the
+  change itself to take the doc out). Rejecting it keeps the memory.
+- **A global memory** becomes `~/.codepilot/steering/<name>.md`. It opens as an unsaved draft in the editor; save it
+  (⌘S) to write it, and the memory is forgotten, with Undo.
+
+A doc that already has that name is never overwritten: rename or remove it first. Edit the draft as you like before
+you apply or save it.
 
 ## Other tools' files
 

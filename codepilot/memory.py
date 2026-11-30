@@ -15,7 +15,9 @@ from __future__ import annotations
 import json
 import os
 import re
+import secrets
 import threading
+import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime
@@ -38,6 +40,9 @@ MAX_DESCRIPTION = 200
 IMPORT_DESCRIPTION = 120
 BUDGET_TOKENS = 3000  # what a session is given at the start (2.4), counted as the context meter counts
 HISTORY = ".history"
+CHANGES = ".changes"  # every change by its id, and whether it was undone: Undo names one, so it runs once
+PENDING = ".pending"  # Ask first: memories waiting for Keep or Discard, and what became of each
+_ID = re.compile(r"^[0-9a-f]{16}$")
 _FRONT = re.compile(r"^---[ \t]*\r?\n(.*?)\r?\n---[ \t]*(?:\r?\n|$)(.*)$", re.DOTALL)
 _REASONS = re.compile(r"^(.*?)(?:\n[ \t]*\*\*Why:\*\*[ \t]*(.*?))?(?:\n[ \t]*\*\*How to apply:\*\*[ \t]*(.*))?$",
                       re.DOTALL)
@@ -59,6 +64,10 @@ _NOT_A_PATH = re.compile(r"[\s*?<>{}\[\]()|$\"',;=]|://")
 
 class MemoryRefused(ValueError):
     """A memory that can't be kept as it is, and why, in words the model and the user can act on."""
+
+
+class Conflict(MemoryRefused):
+    """A memory's file changed on disk after it was opened in the editor."""
 
 
 @dataclass
@@ -109,6 +118,7 @@ class Change:
     previous: str = ""  # an update that renamed the memory: its old name
     from_scope: str = ""  # a move, or an update that moved it
     steps: list[tuple[str, str]] = field(default_factory=list)
+    id: str = ""  # in .changes/, once recorded
 
     @property
     def history(self) -> str:
@@ -116,14 +126,14 @@ class Change:
 
     def to_dict(self) -> dict:
         return {"action": self.action, "name": self.name, "scope": self.scope, "previous": self.previous,
-                "from_scope": self.from_scope, "steps": [list(s) for s in self.steps]}
+                "from_scope": self.from_scope, "steps": [list(s) for s in self.steps], "id": self.id}
 
     @classmethod
     def from_dict(cls, data: dict) -> Change:
         try:
             steps = [(str(f), str(c)) for f, c in data.get("steps") or []]
             return cls(str(data["action"]), str(data["name"]), str(data["scope"]), str(data.get("previous") or ""),
-                       str(data.get("from_scope") or ""), steps)
+                       str(data.get("from_scope") or ""), steps, str(data.get("id") or ""))
         except (KeyError, TypeError, ValueError):
             raise MemoryRefused("that change can't be undone: it isn't one codepilot made") from None
 
@@ -221,6 +231,9 @@ def _write(path: Path, data: bytes) -> None:
     tmp = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
     tmp.write_bytes(data)
     os.replace(tmp, path)
+
+
+write_atomic = _write  # (memory_promote.py records its promotions the same way)
 
 
 class Memories:
@@ -402,9 +415,9 @@ class Memories:
                 old.path.unlink()
             if old is None:
                 _bump_since_tidy(self.home)
-            return Change("updated" if old else "saved", mem.name, mem.scope,
-                          previous=old.name if old and old.name != mem.name else "",
-                          from_scope=old.scope if old and old.scope != mem.scope else "", steps=steps)
+            return self._record(Change("updated" if old else "saved", mem.name, mem.scope,
+                                       previous=old.name if old and old.name != mem.name else "",
+                                       from_scope=old.scope if old and old.scope != mem.scope else "", steps=steps))
 
     def forget(self, name: str, scope: str | None = None) -> Change:
         with _LOCK:
@@ -413,7 +426,7 @@ class Memories:
                 raise MemoryRefused(f"there is no memory named {name!r}")
             step = self._keep(mem.path)
             mem.path.unlink()
-            return Change("forgotten", mem.name, mem.scope, steps=[step])
+            return self._record(Change("forgotten", mem.name, mem.scope, steps=[step]))
 
     def _bad(self, name: str, scope: str | None) -> Memory | None:
         """A file that can't be used can still be forgotten."""
@@ -437,7 +450,7 @@ class Memories:
             steps = [self._keep(mem.path), self._keep(target)]
             _write(target, mem.path.read_bytes())
             mem.path.unlink()
-            return Change("moved", name, to, from_scope=mem.scope, steps=steps)
+            return self._record(Change("moved", name, to, from_scope=mem.scope, steps=steps))
 
     def undo(self, change: Change) -> Change:
         """Put back every file a change touched, byte for byte (4.5). What is there now is kept in .history first, so
@@ -461,7 +474,124 @@ class Memories:
                     path.unlink(missing_ok=True)
                 else:
                     _write(path, saved.read_bytes())
-            return Change("undone", change.name, change.from_scope or change.scope, steps=now)
+            return self._record(Change("undone", change.name, change.from_scope or change.scope, steps=now))
+
+    # -- changes by id (Undo from the chat or the Memory view names one) -----------------------------------------
+
+    def _record(self, change: Change) -> Change:
+        change.id = secrets.token_hex(8)
+        _write(self.base / CHANGES / f"{change.id}.json",
+               json.dumps({"change": change.to_dict(), "undone": False}).encode())
+        return change
+
+    def recorded(self, change_id: str) -> tuple[Change, bool]:
+        """A recorded change, and whether it has been undone."""
+        path = self.base / CHANGES / f"{change_id}.json"
+        try:
+            if not _ID.match(change_id or ""):
+                raise FileNotFoundError
+            data = json.loads(path.read_text())
+            return Change.from_dict(data["change"]), bool(data.get("undone"))
+        except (OSError, ValueError, KeyError, TypeError):
+            raise MemoryRefused("there is no such change to undo") from None
+
+    def undo_id(self, change_id: str) -> Change:
+        """Undo a recorded change, once."""
+        with _LOCK:
+            change, undone = self.recorded(change_id)
+            if undone:
+                raise MemoryRefused("that change is already undone")
+            back = self.undo(change)
+            _write(self.base / CHANGES / f"{change_id}.json",
+                   json.dumps({"change": change.to_dict(), "undone": True, "by": back.id}).encode())
+            return back
+
+    # -- Ask first: memories waiting for Keep or Discard (4.2) ---------------------------------------------------
+
+    def propose(self, mem: Memory, *, updates: str = "", session: str = "") -> dict:
+        """A memory to keep once the user says so. Checked now, so a refusal is said at once, and again when kept."""
+        mem = replace(mem, session=session or mem.session)
+        self.check(replace(mem, name=mem.name.strip(), description=mem.description.strip(), text=mem.text.strip()))
+        self.dir(mem.scope)  # a project memory needs a folder
+        return self._wait(mem, updates=updates.strip())
+
+    def propose_forget(self, name: str, scope: str | None = None, *, reason: str = "", session: str = "") -> dict:
+        """A memory to forget once the user accepts it (a tidy turn's removal, 5.2): Keep forgets it, with Undo."""
+        mem = self.get(name.strip(), scope)
+        if mem is None:
+            raise MemoryRefused(f"there is no memory named {name!r}")
+        return self._wait(replace(mem, session=session or mem.session), action="forget", reason=reason.strip())
+
+    def _wait(self, mem: Memory, **extra) -> dict:
+        entry = {"id": secrets.token_hex(8), "status": "waiting", "action": "save", "updates": "", **extra,
+                 "folder": Store.folder_key(str(self.root)) if mem.scope == "project" else "",
+                 "memory": {k: v for k, v in mem.public().items() if k not in ("path", "error")},
+                 "at": self.clock().isoformat(timespec="seconds"), "seq": time.time_ns()}  # (two in one second)
+        _write(self.base / PENDING / f"{entry['id']}.json", json.dumps(entry).encode())
+        return entry
+
+    def proposal(self, pid: str) -> dict:
+        try:
+            if not _ID.match(pid or ""):
+                raise FileNotFoundError
+            return json.loads((self.base / PENDING / f"{pid}.json").read_text())
+        except (OSError, ValueError):
+            raise MemoryRefused("there is no such memory waiting") from None
+
+    def pending(self) -> list[dict]:
+        """What waits for this session's Keep or Discard: global ones, and its main folder's."""
+        here = Store.folder_key(str(self.root)) if self.root else None
+        out = []
+        folder = self.base / PENDING
+        for path in sorted(folder.glob("*.json")) if folder.is_dir() else []:
+            try:
+                entry = json.loads(path.read_text())
+            except (OSError, ValueError):
+                continue
+            if entry.get("status") == "waiting" and entry.get("folder", "") in ("", here):
+                out.append(entry)
+        return sorted(out, key=lambda e: (e.get("at", ""), e.get("seq", 0)))
+
+    def _settle(self, pid: str, status: str, **extra) -> dict:
+        entry = self.proposal(pid)
+        if entry.get("status") != "waiting":
+            raise MemoryRefused(f"that memory was already {entry.get('status')}")
+        entry.update(status=status, **extra)
+        _write(self.base / PENDING / f"{pid}.json", json.dumps(entry).encode())
+        return entry
+
+    def keep(self, pid: str) -> Change:
+        with _LOCK:
+            entry = self.proposal(pid)
+            if entry.get("status") != "waiting":
+                raise MemoryRefused(f"that memory was already {entry.get('status')}")
+            fields = {k: v for k, v in entry["memory"].items() if k in Memory.__dataclass_fields__}
+            if entry.get("action") == "forget":
+                change = self.forget(fields["name"], fields["scope"])
+            else:
+                change = self.save(Memory(**fields), updates=entry.get("updates", ""))
+            self._settle(pid, "kept", change=change.id)
+            return change
+
+    def discard(self, pid: str) -> None:
+        with _LOCK:
+            self._settle(pid, "discarded")
+
+    # -- a memory's file, saved from the editor (4.6) -----------------------------------------------------------------
+
+    def write_file(self, name: str, scope: str, content: str, base_mtime: str | None = None,
+                   force: bool = False) -> Change:
+        """Save a memory's file as typed, with the version before it in history. What it holds is read as it is: a
+        file that breaks a rule is listed with the reason and never given to the model."""
+        with _LOCK:
+            path = self.dir(scope) / f"{name}.md"
+            if not NAME.match(name or "") or len(name) > MAX_NAME or not path.is_file():
+                raise MemoryRefused(f"there is no memory named {name!r} {SCOPES.get(scope, scope)}")
+            if base_mtime and not force and str(path.stat().st_mtime_ns) != str(base_mtime):
+                raise Conflict(f"{name}.md changed on disk since you opened it")
+            step = self._keep(path)
+            _write(path, content.encode())
+            return self._record(Change("updated", name, scope, steps=[step]))
 
     def mark_used(self, name: str, scope: str | None = None) -> None:
         """Record that a memory was read today (5.4). Only its `used` line changes, and no history is kept: reading

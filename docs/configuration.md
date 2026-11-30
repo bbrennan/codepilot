@@ -136,7 +136,9 @@ tiers and the default repo, for compatibility with an older internal tool.
 | `~/.codepilot/server.pid`, `server.log`, `launcher.log` | The background server started by `codepilot start` or Codepilot.app |
 | `~/Applications/Codepilot.app` | The macOS launcher written by `codepilot app`. It stays in the Dock; click it to open the window again |
 | `~/.codepilot/Codepilot.app` | The same launcher, written by `codepilot start` when `codepilot app` hasn't been run |
-| `~/.codepilot/notes/<folder>-<hash>.md` | Per-workspace notes |
+| `~/.codepilot/memory/global/`, `memory/folders/<folder>-<hash>/` | Memories: everywhere, and per folder (see [Memory](usage.md#memory)) |
+| `~/.codepilot/memory/settings.json` | Whether memories are kept: `{"mode": "on"}` (the default), `"ask"` or `"off"`; and for Tidy, `"tidied"` (the date of the last) and `"since_tidy"` (new memories since then; Tidy is due at 30) |
+| `~/.codepilot/notes/<folder>-<hash>.md` | Per-workspace notes from before memories; imported as project facts and renamed `….imported.md` |
 | `~/.codepilot/scratch/<session>/` | The assistant's throwaway repro scripts |
 | `~/.codepilot/prices.toml` | Your per-token prices for the cost meter (optional) |
 | `~/.codepilot/budget.json` | Today's daily-budget state: whether it warned, and whether you lifted it |

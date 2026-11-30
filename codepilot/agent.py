@@ -18,9 +18,9 @@ from collections.abc import Callable, Generator, Iterator
 from pathlib import Path
 from typing import Any
 
-from . import (approval_policy, checkpoints, checks, folders, gitstate, images, mentions, models, modes, plans, prompts,
-               replace, repomap, router, skills, spec_profiles, spec_reminder, spec_runs, specs, spend, steering,
-               task_tests, unanswered, verification, webtools)
+from . import (approval_policy, checkpoints, checks, folders, gitstate, images, memory_moments, memory_tidy,
+               memory_tools, mentions, models, modes, plans, prompts, replace, repomap, router, skills, spec_profiles,
+               spec_reminder, spec_runs, specs, spend, steering, task_tests, unanswered, verification, webtools)
 from .bedrock import BedrockError, make_client
 from .config import Config
 from .context import CLEARED_PREFIX, ContextManager, is_overflow
@@ -283,6 +283,8 @@ class Agent:
             self.store.update_session(session_id, title=text.strip().splitlines()[0][:80])
         root = self._ctx(sess).root
         content = [{"text": text}, *(yield from self._attachments(session_id, root, text, pasted, steering=False))]
+        if tidy := memory_tidy.start(self.cfg.home, root, folders.added(sess), text):  # /tidy: every memory (5.2)
+            content.append({"text": tidy})
         started = self._spec_for_message(session_id, root, text)
         if started:
             yield started
@@ -290,7 +292,7 @@ class Agent:
         if guide:
             content.append({"text": guide[0]})
             yield {"type": "steering", "names": guide[1]}
-        turn_context = self._turn_context(self.store.get_session(session_id), root)
+        turn_context = self._turn_context(self.store.get_session(session_id), root, text)
         if turn_context:
             content.append({"text": turn_context})
         route = self._start_turn(session_id, text)
@@ -408,7 +410,7 @@ class Agent:
             self._mark_steering(ctx.session_id, [d for d, _ in found])
         return found
 
-    def _turn_context(self, sess: Session, root: Path | None) -> str:
+    def _turn_context(self, sess: Session, root: Path | None, text: str = "") -> str:
         """Per-turn facts that change (mode, git state, applied proposals), sent in the user message.
 
         Keeping them out of the system prompt keeps every earlier request a byte-identical prefix of the next
@@ -439,6 +441,10 @@ class Agent:
         dismissed = plans.dismissal_note(state)
         if dismissed:
             lines.append(dismissed)
+        if memories := memory_tools.turn_note(self.cfg.home, root, state):  # changed since the prompt was frozen
+            lines.append(memories)
+        if nudge := memory_moments.nudge(text, self.cfg.home):  # a lasting correction? save it now, not at /reflect
+            lines.append(nudge)
         receipt = self.store.latest_receipt(sess.id)
         if receipt and not receipt["told"]:
             if receipt["fingerprint"] == verification.current_fingerprint(self.store, sess.id):
@@ -490,7 +496,8 @@ class Agent:
         """Reset per-turn counters; with Auto, choose this turn's tier. Returns the route event, if any."""
         sess = self.store.get_session(session_id)
         state = dict(sess.context_state or {})
-        state["turn"] = {"failures": 0, "advised": False, "hit_limit": False}
+        state["turn"] = {"failures": 0, "advised": False, "hit_limit": False,  # a tidy turn's changes all wait (5.2)
+                         "tidy": memory_tidy.is_tidy(text, self._ctx(sess).root, self.cfg.home)}
         event = None
         if sess.tier == "auto" and not sess.model:
             root = Path(sess.repo).expanduser().resolve() if sess.repo else None
@@ -527,6 +534,7 @@ class Agent:
 
     def _after_result(self, session_id: str, tu: dict, output: str, is_error: bool) -> Generator[dict, None, str]:
         """Count failing runs; on the second one in a turn under Auto, consult the hard model once."""
+        output = memory_moments.apply(self.store, session_id, tu, output, is_error, self.cfg.home)  # a moment (3.2)
         if not router.failed_run(tu["name"], output, is_error):
             return output
         turn = self._turn_flag(session_id, failures=1)
@@ -701,7 +709,9 @@ class Agent:
                 pass
         return prompts.build_system(
             root, detect_test_cmd(root, self.cfg), self.cfg.eval_cmd, trace_roots(ctx) if root else [],
-            self.cfg.log_groups, self.store.read_notes(str(root)) if root else "", sess.summary, top,
+            self.cfg.log_groups,
+            memory_tools.given(self.cfg.home, root, ctx.folders, self.store.notes_path(str(root)) if root else None),
+            sess.summary, top,
             skills.discover(root, self.cfg.home),
             "\n\n".join(filter(None, [steering.always_text(root, self.cfg.home),
                                       steering.added_text(ctx.folders, self.cfg.home)])),
@@ -727,6 +737,7 @@ class Agent:
             self._strip_reasoning(sess.id)
         state = dict(self.store.get_session(sess.id).context_state or {})
         state.update({"system": system, "key": key, "steering_loaded": []})  # re-load file docs when they apply
+        state.update(memory_tools.frozen(self.cfg.home, ctx.root))  # what it was given, for _turn_context
         self.store.update_session(sess.id, context_state=state)
         return system
 
@@ -1174,6 +1185,8 @@ def _order_results(order: list[str], results: list[dict]) -> list[dict]:
 def history_events(store: Store, session_id: str) -> list[dict]:
     """Rebuild UI events from stored messages (including archived ones) to redraw a session."""
     home = store.home
+    sess = store.get_session(session_id)
+    root, state = (Path(sess.repo).expanduser().resolve() if sess.repo else None), sess.context_state or {}
     events: list[dict] = []
     names: dict[str, str] = {}
     plan = plans.Tracker(plans.dismissed_ids(store, session_id))  # the same lifecycle as live
@@ -1246,6 +1259,7 @@ def history_events(store: Store, session_id: str) -> list[dict]:
                 if pics:
                     event["images"] = pics
                 events.append(event)
+                events += memory_tools.replay(home, root, state, tu["toolUseId"])  # its "Remembered: …" line
                 ref = re.match(r"(?:Proposed|Applied) change #(\d+)", out) \
                     if tu["name"] in ("propose_edit", "edit_notebook") else None
                 if ref:  # redraw the change where it was proposed, with its current status

@@ -597,7 +597,7 @@ class Store:
                 starts.append((row["id"], row["created"], text))
         return starts
 
-    # -- per-repo notes (memory that outlives a session) ---------------------------------------
+    # -- per-repo notes: before memories (memory.py imports them) ------------------------------------------------
 
     @staticmethod
     def folder_key(repo: str) -> str:
@@ -610,11 +610,4 @@ class Store:
     def notes_path(self, repo: str) -> Path:
         return self.home / "notes" / f"{self.folder_key(repo)}.md"
 
-    def read_notes(self, repo: str) -> str:
-        path = self.notes_path(repo)
-        return path.read_text() if path.exists() else ""
 
-    def add_note(self, repo: str, note: str) -> None:
-        path = self.notes_path(repo)
-        with self._lock, path.open("a") as fh:
-            fh.write(f"- {note.strip()}\n")

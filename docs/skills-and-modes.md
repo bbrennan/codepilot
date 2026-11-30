@@ -43,6 +43,8 @@ description: Draft release notes from merged PRs since the last tag. Use when as
 | `agent-trace-triage` | Find the failing step in an agent run from its traces, then the code responsible |
 | `/grill` (user-only) | Interviews you to stress-test a design |
 | `/handoff` (user-only) | A summary so a fresh session can continue where this one stopped |
+| `/reflect` (user-only) | Looks back over the session and keeps at most five memories (see [Memory](usage.md#memory)) |
+| `/tidy` (user-only) | Proposes merges, rewrites and removals of the memories, each waiting for you to accept (see [Memory](usage.md#memory)) |
 
 Their workflows are adapted from popular open skills on [skills.sh](https://www.skills.sh/), notably
 [mattpocock/skills](https://github.com/mattpocock/skills) (MIT) and obra/superpowers, rewritten for
@@ -118,7 +120,8 @@ change one thing at a time, and report before/after numbers.
 It appears in the mode picker right away; reopen the session to refresh the list. Tool names you can
 block: `open_workspace`, `list_files`, `read_file`, `search_code`, `git`, `explore`, `run_tests`,
 `run_checks`, `run_command`, `list_traces`, `trace_outline`, `search_traces`, `read_trace`, `write_scratch`,
-`propose_edit`, `update_plan`, `write_spec`, `update_task`, `load_skill`, `recall`, `remember`, `github`, `cloudwatch_logs`.
+`propose_edit`, `update_plan`, `write_spec`, `update_task`, `load_skill`, `recall`, `remember`, `forget`, `read_memory`, `github`, `cloudwatch_logs`. A mode
+that blocks `remember` blocks `forget` too; no built-in mode blocks the memory tools, since they never touch your code.
 
 ### How modes reach the model
 
