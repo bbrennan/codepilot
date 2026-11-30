@@ -22,7 +22,7 @@ IN_PROGRESS = (  # (marker in the git dir, operation, how to finish)
 
 def _git(root: Path, *args: str) -> str:
     try:
-        code, out, _ = procenv.run(["git", "--no-pager", "-C", str(root), *args], None, 10)
+        code, out, _ = procenv.run(["git", "--no-pager", "--no-optional-locks", "-C", str(root), *args], None, 10)
     except (OSError, subprocess.SubprocessError):
         return ""
     return out.strip() if code == 0 else ""

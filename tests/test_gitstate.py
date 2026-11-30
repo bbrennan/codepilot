@@ -97,3 +97,22 @@ def test_a_new_repository_without_commits_is_on_its_branch(tmp_path):
     root.mkdir()
     sh(root, "init", "-q", "-b", "main")
     assert gitstate.summary(root).splitlines()[0] == "branch main (no upstream: not pushed yet)"
+
+
+def test_status_uses_no_optional_locks(tmp_path, monkeypatch):
+    """git status must run with --no-optional-locks so codepilot's turn-context checks don't take git's index
+    lock while the user is running git commands (commit, add, etc.) in a terminal."""
+    root = repo_with_commit(tmp_path / "r")
+    seen = []
+    real_run = __import__("codepilot.procenv", fromlist=["run"]).run
+
+    def capturing_run(argv, *args, **kwargs):
+        seen.append(argv)
+        return real_run(argv, *args, **kwargs)
+
+    monkeypatch.setattr("codepilot.procenv.run", capturing_run)
+    gitstate.summary(root)
+    status_calls = [a for a in seen if "status" in a]
+    assert status_calls, "expected at least one git status call"
+    for argv in status_calls:
+        assert "--no-optional-locks" in argv, f"git status missing --no-optional-locks: {argv}"
