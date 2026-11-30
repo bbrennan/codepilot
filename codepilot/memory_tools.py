@@ -14,7 +14,7 @@ import re
 from collections.abc import Sequence
 from pathlib import Path
 
-from . import memory
+from . import memory, memory_tidy
 from .memory import KINDS, SCOPES, Memories, Memory, MemoryRefused
 from .tools import ToolContext, ToolError
 
@@ -56,18 +56,27 @@ def _check_on(ctx: ToolContext) -> None:
         raise ToolError(OFF)
 
 
+def _tidying(ctx: ToolContext) -> bool:
+    """A tidy turn (/tidy): every change waits for the user to accept it, whatever the setting (5.2)."""
+    return memory_tidy.waits(ctx.store.get_session(ctx.session_id).context_state or {})
+
+
 def remember(ctx: ToolContext, kind: str, name: str, description: str, text: str, scope: str, why: str = "",
              how: str = "", updates: str = "", overrides: str = "") -> str:
     _check_on(ctx)
     mems = _memories(ctx)
     mem = Memory(name=name, kind=kind, scope=scope, description=description, text=text, why=why, how=how,
                  overrides=overrides, session=ctx.session_id)
-    if _mode(ctx.cfg.home) == "ask":
+    tidying = _tidying(ctx)
+    if _mode(ctx.cfg.home) == "ask" or tidying:
         try:
             waiting = mems.propose(mem, updates=updates, session=ctx.session_id)
         except MemoryRefused as exc:
             raise ToolError(f"Not saved: {exc}.") from None
         _event(ctx, "pending", mem, pending=waiting["id"], updates=updates.strip())
+        if tidying:
+            return (f"Waiting for the user to accept it ({_label(mem)}): {mem.name}"
+                    f"{', updating ' + updates.strip() if updates.strip() else ''}. Carry on with the next one.")
         return (f"Waiting for the user to keep it ({_label(mem)}): {mem.name}. They see it in the chat with Keep and "
                 "Discard; don't save it again. Carry on.")
     try:
@@ -111,6 +120,13 @@ def forget(ctx: ToolContext, name: str, reason: str) -> str:
     _check_on(ctx)
     mems = _memories(ctx)
     mem = mems.get(name.strip())
+    if _tidying(ctx):
+        try:
+            waiting = mems.propose_forget(name, reason=reason, session=ctx.session_id)
+        except MemoryRefused as exc:
+            raise ToolError(f"{exc}.") from None
+        _event(ctx, "pending", mem, pending=waiting["id"], forget=True, reason=reason.strip())
+        return f"Waiting for the user to accept forgetting {mem.name} ({_label(mem)}). Carry on with the next one."
     try:
         change = mems.forget(name.strip())
     except MemoryRefused as exc:
@@ -133,7 +149,8 @@ def replay(home: Path, root: Path | None, state: dict, tool_use_id: str) -> list
                 entry = mems.proposal(event.get("pending", ""))
                 event["status"] = entry.get("status", "waiting")
                 if entry.get("change"):
-                    event["change"] = {"id": entry["change"], "action": "saved"}
+                    event["change"] = {"id": entry["change"],
+                                       "action": "forgotten" if entry.get("action") == "forget" else "saved"}
             if event.get("change") and event["status"] in ("done", "kept") and mems.recorded(event["change"]["id"])[1]:
                 event["status"] = "undone"
             elif event["action"] in ("saved", "updated") and event["status"] == "done":
@@ -155,7 +172,10 @@ def given(home: Path, root: Path | None, folders: Sequence[Path], notes: Path | 
     mems = Memories(home, root, folders)
     if notes is not None:
         mems.import_notes(notes)
-    return mems.given().text
+    given = mems.given()
+    for name in given.full:  # given in full, so read at the start of every session: not "unused" (5.4)
+        mems.mark_used(name)
+    return given.text
 
 
 _USED = re.compile(rb"(?m)^used:.*$")

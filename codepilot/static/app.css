@@ -1080,6 +1080,9 @@ details.card.prop:has(.status.outdated), details.card.prop:has(.status.supersede
 .mem-desc { flex: 1 1 100%; min-width: 0; overflow-wrap: anywhere; color: var(--fg-2); font-size: var(--fs-ui); }
 .mem-meta { min-width: 0; overflow-wrap: anywhere; color: var(--faint); font-size: var(--fs-sm); }
 .mem-stale { color: var(--warn); font-size: var(--fs-sm); }
+.mem-unused { color: var(--muted); font-size: var(--fs-sm); font-style: italic; }
+.mem-tidy-due.due { color: var(--warn); }
+#memTidy.due { border-color: var(--warn); }
 .mem-bad { color: var(--err); font-size: var(--fs-sm); overflow-wrap: anywhere; }
 .mem-detail { padding: 4px 6px 8px 12px; border-left: 2px solid var(--line-2); margin: 0 0 4px 6px; min-width: 0; overflow-wrap: anywhere; }
 .mem-detail .md { font-size: var(--fs-ui); }

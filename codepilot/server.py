@@ -32,9 +32,9 @@ from starlette.websockets import WebSocket
 from starlette.routing import Mount, Route, WebSocketRoute
 
 from .http_input import HANDLERS, json_body
-from . import (checkpoints, checks, diagnostics, folders, github, gitkeep, gitwork, images, memory, memory_routes,
-               mentions, models, modes, notebook_routes, plans, replace, skills, spec_runs, specs, steering, textfile,
-               traces, uploads, verification, version)
+from . import (checkpoints, checks, diagnostics, folders, github, gitkeep, gitwork, images, memory, memory_promote,
+               memory_routes, mentions, models, modes, notebook_routes, plans, replace, skills, spec_runs, specs,
+               steering, textfile, traces, uploads, verification, version)
 from .agent import Agent, history_events
 from .config import TIER_CHOICES, TIERS, Config
 from .static_files import RevalidatedStaticFiles, versioned_links
@@ -658,7 +658,8 @@ def create_app(cfg: Config, store: Store | None = None, agent: Agent | None = No
         except replace.ReplaceError as exc:
             return err(str(exc))
         # A preview with nothing to change leaves what an earlier one left waiting as it is.
-        waiting = [p.id for p in store.list_proposals(ctx.session_id) if p.status == "pending" and p.source == "user"]
+        waiting = [p.id for p in store.list_proposals(ctx.session_id)
+                   if p.status == "pending" and replace.is_replacement(p)]
         made = replace.propose(ctx, planned, replace.label(q, with_)) if planned.changes else []
         return JSONResponse({"proposals": [_proposal_json(p, ctx.root) for p in made],
                              "superseded": [_proposal_json(store.get_proposal(i), ctx.root) for i in waiting if made],
@@ -701,7 +702,7 @@ def create_app(cfg: Config, store: Store | None = None, agent: Agent | None = No
             try:
                 before, after = await run_in_threadpool(apply_proposal, root, prop, folders.added(sess))
             except (ToolError, OSError) as exc:
-                if prop.source == "user" and not can_apply(root, prop, folders.added(sess)):  # (the whole file)
+                if replace.is_replacement(prop) and not can_apply(root, prop, folders.added(sess)):  # (the whole file)
                     store.set_proposal_status(pid, "outdated")
                     return err(f"{prop.path} changed since your preview, so this replacement can't be applied: "
                                "preview it again.", 409)
@@ -712,7 +713,8 @@ def create_app(cfg: Config, store: Store | None = None, agent: Agent | None = No
         finally:
             applying.discard(pid)
         retired = retire_stale_proposals(store, prop.session_id, root)  # e.g. an older version of this change
-        return JSONResponse({**_proposal_json(store.get_proposal(pid), root), "checks": found,
+        promoted = await run_in_threadpool(memory_promote.applied, cfg.home, store, prop)  # its memory goes (6.1)
+        return JSONResponse({**_proposal_json(store.get_proposal(pid), root), "checks": found, "memory": promoted,
                              "outdated": [_proposal_json(store.get_proposal(i), root) for i in retired]})
 
     async def usage(request: Request) -> Response:

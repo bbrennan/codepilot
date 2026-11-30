@@ -102,9 +102,35 @@ One branch and PR per numbered task, in this order, each merged before the next 
     tests/e2e/test_memory_moments_ui.py (`/reflect` sends the request with its chip; Reflect on this session sends the
     same; a summary's memories wait in the chat, Keep and Discard; Continue in new session brings them to the new
     session's Memory view)_
-- [ ] 5. Tidy and Promote (`feature/memory-tidy`)
+- [x] 5. Tidy and Promote (`feature/memory-tidy`)
   - Test first (unit, Playwright): Tidy due at the budget and after 30 saves; a tidy turn's changes all wait; accepted
     one by one; unused for 90 days shown; Promote proposes a steering doc, the memory goes when it is applied, Undo;
     a global memory promotes to the global steering folder.
-  - `memory.py`, `server.py` (wiring), `memories.js`; `docs/usage.md`, `docs/steering.md`.
+  - `codepilot/memory_tidy.py` (new), `codepilot/memory_promote.py` (new), `skills_bundled/tidy/SKILL.md` (new:
+    `/tidy`), `memory.py` (`propose_forget`), `memory_tools.py` (a tidy turn's changes wait; given in full counts as
+    read), `memory_routes.py` (`tidy`, `unused`, `promote`), `agent.py` (`_start_turn`, `_chat_once`: wiring),
+    `server.py` (the apply endpoint: wiring), `replace.py` (`is_replacement`), `memories.js`, `app.js` (one line),
+    `app.css`; `docs/usage.md`, `docs/steering.md`, `docs/architecture.md`, `docs/configuration.md`,
+    `docs/skills-and-modes.md`.
   - _Requirements: 5.2, 5.4, 6.1, 6.2_
+  - _Tests: tests/test_memory_tidy.py (not due with few; due at 30 new memories, not 29, an update not counted; due
+    when memories are left out; never with Off; the list says when and why; unused after 90 days, not 89, oldest
+    first, a read since counts; each unused row marked; a memory given in full counts as read at the session's start,
+    one in the index doesn't; nothing removed for being unused; `/tidy` a user-only skill; only `/tidy` starts a tidy
+    turn; its request lists every memory with its marks and which are left out; starting one counts again from 0;
+    none kept says so; in a tidy turn an update, a forget and a new memory all wait with their events, nothing
+    changed on disk, whatever the setting; the next turn keeps at once again; with Off it refuses and proposes
+    nothing; the system prompt and tool list unchanged; a waiting forget accepted on its own with Undo, the other
+    still waiting; one for a memory that isn't there refused; seen only in its folder; Keep and Discard through the
+    endpoint one by one; a reload draws an accepted forget as forgotten); tests/test_memory_promote.py (the doc is
+    `auto` with the description, why and how; a project memory proposes `.codepilot/steering/<name>.md` as a new file
+    with `source="user"`, nothing written and the memory kept; applied: the doc found as an `auto` workspace doc, the
+    memory forgotten and Undo restores it byte for byte, the doc kept; applied twice forgets once; rejected keeps the
+    memory and can promote again; an ordinary change forgets nothing; a memory forgotten meanwhile; a doc of that
+    name never overwritten; one already waiting names its change; four unknown names and scopes refused; a replace
+    preview leaves a waiting promotion alone; codepilot told the user created the doc; a global memory a draft for
+    `~/.codepilot/steering/`, nothing written until saved; refused when that doc exists; without a folder);
+    tests/e2e/test_memory_tidy_ui.py (Tidy offered when due and says why; a tidy turn's update and forget wait in the
+    chat with Keep and Discard, Forget and Leave it, accepted one by one, Undo, and after a reload; unused for 90 days
+    marked; Promote opens the doc in Review, applying it writes it and forgets the memory, Undo brings it back; a
+    global memory's draft saved to `~/.codepilot/steering/` forgets it, Undo)_

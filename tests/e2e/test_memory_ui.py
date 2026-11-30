@@ -262,7 +262,7 @@ def test_a_row_opens_to_the_whole_memory_with_its_actions(page, server, session)
     detail.wait_for()
     for part in ("Test first.", "Bugs slipped through.", "Red, then green."):
         assert part in detail.inner_text()
-    assert detail.locator("[data-mem-act]").all_inner_texts() == ["Edit", "Move to this project", "Forget"]
+    assert detail.locator("[data-mem-act]").all_inner_texts() == ["Edit", "Move to this project", "Promote", "Forget"]
     assert row(page, "tdd-first").get_attribute("aria-expanded") == "true"
     detail.locator("[data-mem-act=forget]").click()
     page.locator(".toast", has_text="Forgot tdd-first").wait_for()

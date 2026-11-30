@@ -44,6 +44,7 @@ description: Draft release notes from merged PRs since the last tag. Use when as
 | `/grill` (user-only) | Interviews you to stress-test a design |
 | `/handoff` (user-only) | A summary so a fresh session can continue where this one stopped |
 | `/reflect` (user-only) | Looks back over the session and keeps at most five memories (see [Memory](usage.md#memory)) |
+| `/tidy` (user-only) | Proposes merges, rewrites and removals of the memories, each waiting for you to accept (see [Memory](usage.md#memory)) |
 
 Their workflows are adapted from popular open skills on [skills.sh](https://www.skills.sh/), notably
 [mattpocock/skills](https://github.com/mattpocock/skills) (MIT) and obra/superpowers, rewritten for

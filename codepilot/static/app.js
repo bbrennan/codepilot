@@ -949,7 +949,11 @@ const proposalsInFlight = new Set();
 async function proposalRequest(id, action) {
   if (proposalsInFlight.has(+id)) return null;
   proposalsInFlight.add(+id);
-  try { return await api(`/api/proposals/${id}/${action}`, { method: "POST" }); } finally { proposalsInFlight.delete(+id); }
+  try {
+    const r = await api(`/api/proposals/${id}/${action}`, { method: "POST" });
+    if (r.memory) window.memoryPromoted?.(r.memory); // memories.js: a promoted memory goes once its doc is applied
+    return r;
+  } finally { proposalsInFlight.delete(+id); }
 }
 async function proposalAction(p, action) {
   try {

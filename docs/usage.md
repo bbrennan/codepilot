@@ -343,6 +343,7 @@ model call:
 | `/retry` · `/undo` | Send your last message again · undo the last applied change |
 | `/remember <text>` | Add a memory: the Memory view's form, filled in, to choose its kind and where |
 | `/reflect` | Ask codepilot to look back over this session and keep at most five memories |
+| `/tidy` | Ask codepilot to propose merges, rewrites and removals of the memories, for you to accept one by one |
 | `/export` | Download the conversation as Markdown |
 | `/terminal` · `/usage` · `/steering` | New terminal · context and tokens · steering docs |
 | `/report` (or `/bug`) · `/restart` | Report a problem · restart the server |
@@ -705,7 +706,9 @@ A session isn't a series of one-off prompts. It remembers in four layers:
 
    **The Memories section** of the Memory view lists **Everywhere**, then **This project** (the session's main
    folder), each by kind with counts, with a search box. A row opens to the whole memory, its dates, the paths it
-   names that no longer exist, and **Edit**, **Move** and **Forget** (Forget offers Undo). Memories waiting for Keep
+   names that no longer exist, and **Edit**, **Move**, **Promote** and **Forget** (Forget offers Undo). One not read
+   for 90 days is marked "unused for 90 days" (a memory given in full at the start of a session counts as read then);
+   nothing is removed for it. Memories waiting for Keep
    or Discard are listed first; a file that can't be used (no front matter, a bad kind, a secret) is listed with the
    reason, and never given to codepilot. When there are more than fit in what codepilot is given at the start, the
    section says how many were left out. **Add memory** is a form (kind, where, description, name, the memory, and why
@@ -721,6 +724,21 @@ A session isn't a series of one-off prompts. It remembers in four layers:
    the chat (and in the Memory view) for **Keep** or **Discard** whatever the setting, since they were picked without
    you there, and are never kept in the summary itself. The summary is told which memories are already kept, and
    doesn't suggest them again.
+
+   **Tidy** (the Memory view's button, or `/tidy`) asks codepilot to propose merges, rewrites and removals. Its
+   message lists every memory with when it was last read and what is marked: unused for 90 days, may be out of date,
+   left out of what a session is given. In that turn every change it proposes waits in the chat whatever the setting:
+   "Wants to update db-port (…)" with **Keep** and **Discard**, "Wants to forget (…): test-port · merged into
+   db-port" with **Forget** and **Leave it**. You accept each one by one, and nothing changes until you do; an accepted
+   one offers Undo. Tidy is marked due ("Tidy is due: 30 memories saved since the last tidy.") when memories are left
+   out of what codepilot is given, or 30 have been saved since the last tidy; starting one counts again from 0.
+
+   **Promote** turns a memory that has proved itself into a [steering doc](steering.md#promoting-a-memory), an `auto`
+   one with the memory's description, so codepilot loads it when the task matches and it is versioned with the code.
+   A project memory's doc, `.codepilot/steering/<name>.md`, is a change you review in Review like any other; when you
+   apply it the memory is forgotten, and the toast offers Undo (which brings the memory back; the doc stays until you
+   undo the change). A global memory's doc goes to `~/.codepilot/steering/<name>.md`: it opens as an unsaved draft in
+   the editor, and saving it forgets the memory, with Undo. A doc of that name is never overwritten.
 
 Start a fresh session when you switch to an unrelated task. It's cheaper, and focus improves.
 

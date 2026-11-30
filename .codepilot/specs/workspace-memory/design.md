@@ -160,23 +160,47 @@ The endpoints live in `memory_routes.py` (new), as the notebook's live in `noteb
 them through one small wrapper (a refusal is a 400 with why, an unknown session a 404, file work in a worker thread).
 They don't need a folder: without one a session sees its global memories only.
 
-- `GET /api/sessions/{sid}/memory` → `{mode, memories: [...], pending: [...], left_out, project}`: the global
-  memories and the session's main folder's, each with its `stale` paths and any `error`, never its path. Asking for
-  the list imports the folder's notes file first, so a folder opened here before any turn still gets them (1.6).
-  (`tidy_due` comes with task 5.)
-- `POST /api/sessions/{sid}/memory` `{action: "add" | "move" | "forget" | "undo" | "keep" | "discard", ...}` → the
-  change (its id, for Undo) and the new list. There is no `edit` action: Edit opens the memory's file in the editor
-  (below). Undo names a change by its id: each change is recorded in `~/.codepilot/memory/.changes/<id>.json` with
-  whether it was undone, so Undo runs once and a page never sends a file's path. Promote comes with task 5: it
-  proposes the steering doc through the code `propose_edit` uses, as a new file, with `source="user"`, so it is
-  reviewed like any change; the memory is forgotten when that proposal is applied (6.1). For a global memory the doc
-  goes to `~/.codepilot/steering/` through the global steering endpoint the Steering view already uses (6.2).
+- `GET /api/sessions/{sid}/memory` → `{mode, memories: [...], pending: [...], left_out, tidy, project}`: the global
+  memories and the session's main folder's, each with its `stale` paths, whether it is `unused` (5.4) and any
+  `error`, never its path. `tidy` (task 5) is `memory_tidy.due`: `{due, left_out, since_tidy, unused, tidied}`.
+  Asking for the list imports the folder's notes file first, so a folder opened here before any turn still gets them
+  (1.6).
+- `POST /api/sessions/{sid}/memory` `{action: "add" | "move" | "forget" | "undo" | "keep" | "discard" | "promote",
+  ...}` → the change (its id, for Undo) and the new list. There is no `edit` action: Edit opens the memory's file in
+  the editor (below). Undo names a change by its id: each change is recorded in `~/.codepilot/memory/.changes/<id>.json`
+  with whether it was undone, so Undo runs once and a page never sends a file's path.
+- **Promote (task 5, `codepilot/memory_promote.py`).** The doc is the memory as an `auto` steering doc with its
+  description (`doc`). For a project memory, `promote` adds it as a new file, `.codepilot/steering/<name>.md`, with
+  `store.add_proposal(..., source="user")` as `replace.propose` does, and records which memory it promotes in
+  `~/.codepilot/memory/.promotions/<proposal id>.json`; the answer carries the proposal, which the page opens in
+  Review. The apply endpoint calls `memory_promote.applied` in one line, which forgets the memory and answers with
+  its change, for the toast's Undo (6.1); a rejected one leaves the memory. A doc of that name, or a promotion of the
+  same memory still waiting, is refused. **Corrected:** the spec said "through the code `propose_edit` uses", but that
+  is codepilot's own path (it auto-applies with auto-apply on, and supersedes codepilot's earlier versions); yours
+  is `store.add_proposal` with `source="user"`, which waits for review whatever auto-apply says. `source="user"` had
+  meant "a replacement": a new preview superseded every waiting one, and codepilot was told "the user replaced text
+  in…". So `replace.is_replacement` (the reason it writes) now tells a replacement from your other changes: a preview
+  leaves a promotion waiting, and codepilot is told "the user created .codepilot/steering/x.md themselves". **A global
+  memory (6.2)** can't be a change applied in a workspace (`apply_proposal` writes inside one), so `promote` answers
+  with the doc as a draft instead, which the page opens unsaved in the editor; saving it writes
+  `~/.codepilot/steering/<name>.md` through `/api/steering/global`, as the Steering view does (a doc made meanwhile is
+  a conflict to confirm), and then forgets the memory, with Undo. Reviewing the draft is the review, saving it the
+  apply.
 - `GET /api/sessions/{sid}/memory/file?scope=&name=` and `PUT` `{scope, name, content, base_mtime, force}`: a memory's
   file for Show and Edit, as `/api/steering/global` serves a global steering doc. A save keeps the version before in
   history (Undo names its change), and answers 409 if the file changed since it was opened.
 - `PUT /api/memory/settings` `{mode}`.
-- `POST /api/sessions/{sid}/memory/tidy` (task 5) starts a turn with a fixed request. During a tidy turn every
-  `remember` and `forget` goes to `.pending/` whatever the setting, so the list is reviewed one by one (5.2).
+- **Tidy (task 5, `codepilot/memory_tidy.py`).** **Corrected:** the spec had `POST …/memory/tidy` start a turn, but a
+  turn is streamed by the chat endpoint the page already drives, so Tidy is a bundled user-only skill like
+  `/reflect` (`skills_bundled/tidy/SKILL.md`), and the Memory view's **Tidy** sends `/tidy`. Its message carries every
+  memory with its dates and marks (unused for 90 days, may be out of date, left out of what a session is given),
+  added by `memory_tidy.start` in one line of `agent._chat_once`, which also starts `since_tidy` again and records
+  `tidied`. `agent._start_turn` records `turn.tidy`, so in that turn every `remember` goes to `.pending/` and every
+  `forget` too (`Memories.propose_forget`, a waiting entry with `action: "forget"`), whatever the setting, and each
+  is accepted one by one (5.2). Keep applies it (a forget with Undo); Discard leaves the memory. Tidy is `due` when
+  `given().left_out` > 0 or `since_tidy` >= 30, never with memory Off. A memory is unused when its `used` date (set
+  by `read_memory`, by saving, and, **corrected**, at the start of each session for the memories given in full, which
+  codepilot reads then) is over 90 days old; it is marked, never removed (5.4).
 - The same request checks as the other endpoints that write (the `X-Codepilot` header, JSON bodies, the fuzz sweep).
 - **The `notes` endpoint is removed, with `store.read_notes`.** Its readers were the Memory view's notes box (with
   its draft) and the `/remember` slash command; the box became the Memories section and `/remember` opens Add memory
@@ -196,7 +220,10 @@ They don't need a folder: without one a session sees its global memories only.
   (On, Ask first, Off), search, what is waiting, **Everywhere**, then **This project**, each by kind with counts, each
   row with its date and "may be out of date", opening to the whole memory with Edit, Move and Forget; Add memory (a
   form, `/remember` fills it in). A redraw keeps what has focus and the caret in a field; search redraws only the
-  list. Reflect (task 4) and Tidy (task 5) come with their tasks. First-use folding as for notes.
+  list. **Reflect on this session** (task 4) and **Tidy** (task 5, marked due with why: "Tidy is due: 30 memories
+  saved since the last tidy."), and "unused for 90 days" on a row. **Promote** in a row's detail. A tidy turn's
+  waiting forget is a "Wants to forget (…): name · reason" line with **Forget** and **Leave it**; a waiting update
+  says which memory it updates. First-use folding as for notes.
 - `steps.js` words the three tools' steps.
 - Keyboard: the list is rows like any other (`.mem-row` in `a11y.js`'s `A11Y_BUTTONS`).
 
@@ -234,8 +261,9 @@ They don't need a folder: without one a session sees its global memories only.
   tool; events; `read_memory` sets `used`; `explore` gets `read_memory` only; the system prompt and the tool list are
   byte-identical before and after a turn that saves; the next turn context names the change; each moment's sentence
   once per turn, and none without a moment; compaction's candidates parsed out of the summary into pending.
-- `tests/test_server.py`: the endpoints; promote proposes a steering doc and forgets the memory when it is applied;
-  a tidy turn's changes are all pending.
+- `tests/test_server.py`: the endpoints. (Task 5's are in `tests/test_memory_tidy.py` and
+  `tests/test_memory_promote.py`: a tidy turn's changes are all pending, accepted one by one; promote proposes a
+  steering doc and forgets the memory when it is applied, with Undo.)
 - `tests/e2e/test_memory_ui.py` (new): the chat line with its scope, and Show, Edit, Move, Forget, Undo; a global
   memory seen from a second folder and a project one not; Keep and Discard; the mode switch;
   the Memory view's list, search, Add, stale mark and Tidy "due"; the "memories read" chip; keyboard and the audit;

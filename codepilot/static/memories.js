@@ -2,7 +2,8 @@
 // The memories codepilot keeps (spec workspace-memory): each one's line in the chat ("Remembered (correction,
 // everywhere): …" with Show, Edit, Move, Forget and Undo; Keep and Discard while it waits), the chip for a memory it
 // read, a memory's file in a tab, and the Memories section of the Memory view (memoryview.js draws the section; this
-// fills it). Loaded after app.js and using its helpers. The server names a change by its id, never by a path.
+// fills it), with Tidy (5.2) and Promote (6.1, 6.2). Loaded after app.js and using its helpers. The server names a
+// change by its id, never by a path.
 
 const MEM_KINDS = { you: "about you", correction: "correction", fact: "project fact", lesson: "lesson", pointer: "pointer" };
 const MEM_KIND_HEADS = { you: "About you", correction: "Corrections", fact: "Project facts", lesson: "Lessons", pointer: "Pointers" };
@@ -10,7 +11,9 @@ const MEM_SCOPES = { everywhere: "everywhere", project: "this project" };
 const MEM_ONE_PLACE = { you: "everywhere", fact: "project", pointer: "project" }; // these kinds can't be moved
 const MEM_MODES = [["on", "On", "Kept at once and shown in the chat, with Undo."],
   ["ask", "Ask first", "Each waits in the chat for Keep or Discard."], ["off", "Off", "Nothing is kept, and codepilot is given none."]];
-const MEM_ACT_LABEL = { show: "Show", edit: "Edit", forget: "Forget", undo: "Undo", keep: "Keep", discard: "Discard" };
+const MEM_ACT_LABEL = { show: "Show", edit: "Edit", forget: "Forget", undo: "Undo", keep: "Keep", discard: "Discard", promote: "Promote" };
+const MEM_FORGET_LABEL = { keep: "Forget", discard: "Leave it" }; // a tidy turn's removal waiting for you
+const MEM_UNUSED = "Not read in 90 days. Tidy can propose removing it; nothing is removed without you.";
 
 // The Memories section's state: the list as the server last sent it, and what you were doing (kept across redraws).
 const memState = { sid: null, list: null, dirty: true, search: "", open: null, add: null };
@@ -46,8 +49,10 @@ function onMemoryEvent(ev, replay) {
     el = add(`<div class="skill-chip mem-chip" title="A memory codepilot read in full">${icon("brain")}memory: ${esc(ev.memory.name)}</div>`);
   } else {
     el = add(`<div class="mem-line" data-name="${esc(ev.memory.name)}"></div>`);
-    memLines.set(el, { action: ev.action, status: ev.status || "done", memory: { ...ev.memory }, change: ev.change?.id || null,
-      pending: ev.pending || null, prev: null });
+    const forgotten = ev.action === "pending" && ev.forget && ev.status === "kept"; // (a reload: accepted since)
+    memLines.set(el, { action: forgotten ? "forgotten" : ev.action, status: forgotten ? "done" : ev.status || "done",
+      memory: { ...ev.memory }, change: ev.change?.id || null, pending: ev.pending || null, prev: null,
+      forget: !!ev.forget, reason: ev.reason || "", updates: ev.updates || "" });
     drawMemLine(el);
   }
   // Said once: the line takes the place of its step's row, as a change's card does (steps.js). Not explore's row: a
@@ -59,10 +64,14 @@ function onMemoryEvent(ev, replay) {
 
 function drawMemLine(el) {
   const st = memLines.get(el), m = st.memory;
-  let what, acts = [], note = "";
+  let what, acts = [], note = "", labels = MEM_ACT_LABEL;
   if (st.status === "undone") what = `Undone: ${m.description || m.name}`;
-  else if (st.status === "discarded") what = `Not kept: ${m.description}`;
-  else if (st.action === "pending" && st.status === "waiting") { what = `Wants to remember (${memLabel(m)}): ${m.description}`; acts = ["keep", "discard"]; }
+  else if (st.status === "discarded") what = st.forget ? `Left as it is: ${m.name}` : `Not kept: ${m.description}`;
+  else if (st.action === "pending" && st.status === "waiting" && st.forget) {
+    what = `Wants to forget (${memLabel(m)}): ${m.name}${st.reason ? ` · ${st.reason}` : ""}`; acts = ["keep", "discard"]; labels = MEM_FORGET_LABEL;
+  } else if (st.action === "pending" && st.status === "waiting") {
+    what = `Wants to ${st.updates ? `update ${st.updates}` : "remember"} (${memLabel(m)}): ${m.description}`; acts = ["keep", "discard"];
+  }
   else if (st.action === "forgotten") { what = `Forgot (${memLabel(m)}): ${m.name}`; acts = st.change ? ["undo"] : []; }
   else {
     what = `${st.action === "updated" ? "Updated" : "Remembered"} (${memLabel(m)}): ${m.description}`;
@@ -71,7 +80,7 @@ function drawMemLine(el) {
   }
   el.dataset.scope = m.scope;
   el.innerHTML = `${icon("brain")}<span class="mem-what">${esc(what)}</span>${note ? `<span class="muted mem-note">· ${esc(note)}</span>` : ""}
-    <span class="mem-acts">${acts.map((a) => `<button class="btn sm ghost" data-mem-act="${a}">${esc(a === "move" ? `Move to ${MEM_SCOPES[memOther(m.scope)]}` : MEM_ACT_LABEL[a])}</button>`).join("")}</span>`;
+    <span class="mem-acts">${acts.map((a) => `<button class="btn sm ghost" data-mem-act="${a}">${esc(a === "move" ? `Move to ${MEM_SCOPES[memOther(m.scope)]}` : labels[a])}</button>`).join("")}</span>`;
 }
 
 $("#transcript").addEventListener("click", async (e) => {
@@ -92,7 +101,9 @@ $("#transcript").addEventListener("click", async (e) => {
       next = st.prev || { ...st, status: "undone" }; memSetList(d.list); // Forget here, then Undo: the line as it was
     } else if (what === "keep") {
       const d = await memPost({ action: "keep", pending: st.pending });
-      next = { ...st, action: "saved", status: "kept", change: d.change.id }; memSetList(d.list);
+      next = st.forget ? { ...st, action: "forgotten", status: "done", change: d.change.id } // Undo: "Undone"
+        : { ...st, action: "saved", status: "kept", change: d.change.id };
+      memSetList(d.list);
     } else if (what === "discard") {
       const d = await memPost({ action: "discard", pending: st.pending });
       next = { ...st, status: "discarded" }; memSetList(d.list);
@@ -141,16 +152,17 @@ function memMatches(m, q) {
 function memRowHtml(m) {
   const key = memKey(m), open = memState.open === key;
   const meta = m.error ? `<span class="mem-bad">Can't be used: ${esc(m.error)}</span>`
-    : `<span class="mem-meta mono">${esc(m.name)} · ${esc(m.updated || "")}</span>${m.stale.length ? `<span class="mem-stale" title="${esc("Not found: " + m.stale.join(", "))}">may be out of date</span>` : ""}`;
+    : `<span class="mem-meta mono">${esc(m.name)} · ${esc(m.updated || "")}</span>${m.stale.length ? `<span class="mem-stale" title="${esc("Not found: " + m.stale.join(", "))}">may be out of date</span>` : ""}${m.unused ? `<span class="mem-unused" title="${esc(MEM_UNUSED)}">unused for 90 days</span>` : ""}`;
   const row = `<div class="mem-row${open ? " open" : ""}" data-name="${esc(m.name)}" data-scope="${esc(m.scope)}" aria-expanded="${open}">
     <span class="mem-desc">${esc(m.description || m.name)}</span>${meta}</div>`;
   if (!open || m.error) return row;
   const body = [m.text, m.why && `**Why:** ${m.why}`, m.how && `**How to apply:** ${m.how}`].filter(Boolean).join("\n\n");
-  const acts = ["edit", ...(MEM_ONE_PLACE[m.kind] ? [] : ["move"]), "forget"];
+  const acts = ["edit", ...(MEM_ONE_PLACE[m.kind] ? [] : ["move"]), "promote", "forget"];
+  const tips = { promote: `Make it a steering doc in ${m.scope === "everywhere" ? "~/.codepilot/steering/" : ".codepilot/steering/"}, loaded when its description matches the task; the memory goes once it is saved` };
   return row + `<div class="mem-detail" data-key="${esc(key)}"><div class="md">${md(body)}</div>
     ${m.stale.length ? `<div class="hint">Not found in this session's folders: ${m.stale.map((p) => `<code>${esc(p)}</code>`).join(", ")}</div>` : ""}
     <div class="hint">${esc(MEM_KINDS[m.kind])} · saved ${esc(m.created)}${m.used ? ` · last read ${esc(m.used)}` : ""}</div>
-    <div class="mem-acts">${acts.map((a) => `<button class="btn sm" data-mem-act="${a}">${esc(a === "move" ? `Move to ${MEM_SCOPES[memOther(m.scope)]}` : MEM_ACT_LABEL[a])}</button>`).join("")}</div></div>`;
+    <div class="mem-acts">${acts.map((a) => `<button class="btn sm" data-mem-act="${a}"${tips[a] ? ` title="${esc(tips[a])}"` : ""}>${a === "promote" ? icon("up") : ""}${esc(a === "move" ? `Move to ${MEM_SCOPES[memOther(m.scope)]}` : MEM_ACT_LABEL[a])}</button>`).join("")}</div></div>`;
 }
 
 function memGroupHtml(scope, title, rows) {
@@ -204,12 +216,64 @@ function drawMemories() {
     <div class="hint">${esc(MEM_MODES.find(([v]) => v === list.mode)?.[2] || "")}</div>
     <div class="mem-tools"><input class="field" id="memSearch" type="search" placeholder="Search memories" aria-label="Search memories" value="${esc(memState.search)}">
       <button class="btn" id="memAddBtn" type="button">${icon("plus")}Add memory</button>
-      <button class="btn" id="memReflect" type="button" title="Ask codepilot to look back over this session and keep at most five memories (/reflect)">${icon("sparkle")}Reflect on this session</button></div>
+      <button class="btn" id="memReflect" type="button" title="Ask codepilot to look back over this session and keep at most five memories (/reflect)">${icon("sparkle")}Reflect on this session</button>
+      ${memTidyButton(list)}</div>
+    ${memTidyHint(list.tidy)}
     ${memState.add ? memAddHtml() : ""}
     <div id="memRows"></div>`;
   drawMemRows();
   memRefocus(box, f);
 }
+
+// Tidy (5.2): offered when memories are left out of what codepilot is given, or 30 were saved since the last tidy.
+function memTidyButton(list) {
+  const t = list.tidy || {}, off = list.mode === "off";
+  const tip = off ? "Memory is off" : "Ask codepilot to propose merges, rewrites and removals, for you to accept one by one (/tidy)";
+  return `<button class="btn${t.due ? " due" : ""}" id="memTidy" type="button" title="${esc(tip)}"${off ? " disabled" : ""}>${icon("list")}Tidy</button>`;
+}
+function memTidyHint(t) {
+  if (!t) return "";
+  const why = [t.left_out ? `${t.left_out} left out of what codepilot is given` : "",
+    t.since_tidy >= 30 ? `${t.since_tidy} memories saved since the last tidy` : "",
+    t.unused?.length ? `${t.unused.length} unused for 90 days` : ""].filter(Boolean);
+  return why.length ? `<div class="hint mem-tidy-due${t.due ? " due" : ""}" id="memTidyDue">${t.due ? "Tidy is due" : "Tidy"}: ${esc(why.join("; "))}.</div>` : "";
+}
+
+// Promote (6.1, 6.2): a project memory's steering doc waits in Review; a global one's opens as a draft to save.
+async function memPromote(m) {
+  try {
+    const d = await memPost({ action: "promote", name: m.name, scope: m.scope });
+    memSetList(d.list);
+    if (d.proposal) {
+      state.proposals.set(d.proposal.id, d.proposal); renderProposalList(); renderReviewBar(); openReview(d.proposal.id);
+      toast(`Review ${d.proposal.path}: once you apply it, the memory ${m.name} is forgotten`);
+    } else if (d.draft) memPromoteDraft(m, d.draft);
+  } catch (err) { toast(err.message, true); }
+}
+function memPromoteDraft(m, d) {
+  const id = "global:" + d.name;
+  openTab({ id, kind: "file", path: d.label, title: `${d.name}.md`, tip: d.path, content: "", mtime: "0", editing: false,
+    draft: d.content, dirty: true, outside: {
+      // Saved through the Steering view's endpoint: "0" never matches, so a doc made meanwhile is a conflict to confirm.
+      save: async (tab, force) => {
+        const r = await api("/api/steering/global", { method: "PUT", body: { name: d.name, content: tab.draft, base_mtime: "0", force } });
+        tab.outside = null; tab.global = d.name; tab.tip = d.path; // an ordinary global steering doc from now on
+        memForgetPromoted(m, d.label);
+        return r;
+      },
+      reload: () => openGlobalSteering(d.name, true),
+    } });
+  editFile(id);
+}
+function memSaidPromoted(name, label, change) {
+  memSetList(null);
+  toast(`${name} is ${label} now: the memory is forgotten`, false, { label: "Undo", run: () => memAct(() => memPost({ action: "undo", change })) });
+}
+function memForgetPromoted(m, label) {
+  memPost({ action: "forget", name: m.name, scope: m.scope }).then((d) => { memSetList(d.list); memSaidPromoted(m.name, label, d.change.id); })
+    .catch((err) => toast(err.message, true));
+}
+window.memoryPromoted = (r) => memSaidPromoted(r.name, r.path, r.change); // app.js: a promotion applied in Review
 
 // The list itself: search redraws only this, so the search box keeps its caret as you type.
 function drawMemRows() {
@@ -220,9 +284,10 @@ function drawMemRows() {
   rows.innerHTML = `
     ${list.left_out ? `<div class="hint mem-left">${list.left_out} older memories aren't given to codepilot at the start of a session: they're over its budget. It can still read one by name.</div>` : ""}
     ${list.pending.length ? `<div class="mem-group" data-scope="pending"><div class="mem-group-head">Waiting for you <span class="mem-count">${list.pending.length}</span></div>
-      ${list.pending.map((p) => `<div class="mem-pending" data-pending="${esc(p.id)}"><span class="mem-desc">${esc(p.memory.description)}</span>
-        <span class="mem-meta">${esc(memLabel(p.memory))}${p.updates ? ` · updates ${esc(p.updates)}` : ""}</span>
-        <span class="mem-acts"><button class="btn sm" data-mem-act="keep">Keep</button><button class="btn sm ghost" data-mem-act="discard">Discard</button></span></div>`).join("")}</div>` : ""}
+      ${list.pending.map((p) => { const gone = p.action === "forget", l = gone ? MEM_FORGET_LABEL : MEM_ACT_LABEL;
+        return `<div class="mem-pending" data-pending="${esc(p.id)}"><span class="mem-desc">${esc(gone ? `Forget ${p.memory.name}` : p.memory.description)}</span>
+        <span class="mem-meta">${esc(memLabel(p.memory))}${p.updates ? ` · updates ${esc(p.updates)}` : ""}${gone && p.reason ? ` · ${esc(p.reason)}` : ""}</span>
+        <span class="mem-acts"><button class="btn sm" data-mem-act="keep">${l.keep}</button><button class="btn sm ghost" data-mem-act="discard">${l.discard}</button></span></div>`; }).join("")}</div>` : ""}
     ${memGroupHtml("everywhere", "Everywhere", shown.filter((m) => m.scope === "everywhere"))}
     ${list.project ? memGroupHtml("project", `This project (${list.project.name})`, shown.filter((m) => m.scope === "project")) : ""}`;
   memRefocus(rows, f);
@@ -272,6 +337,7 @@ $("#memoryView").addEventListener("click", (e) => {
     .then((s) => ({ list: { ...memState.list, mode: s.mode } })));
   if (e.target.closest("#memAddBtn")) { if (!memState.add) memoryAdd(""); else drawMemories(); return; }
   if (e.target.closest("#memReflect")) { setInput("/reflect"); send(); return; } // the reflect skill (3.3)
+  if (e.target.closest("#memTidy")) { setInput("/tidy"); send(); return; } // the tidy skill (5.2)
   if (e.target.closest("#memAddCancel")) { memState.add = null; drawMemories(); return; }
   const b = e.target.closest("[data-mem-act]");
   const pending = b?.closest(".mem-pending");
@@ -280,6 +346,7 @@ $("#memoryView").addEventListener("click", (e) => {
   if (detail) {
     const m = memState.list.memories.find((x) => memKey(x) === detail.dataset.key); if (!m) return;
     if (b.dataset.memAct === "edit") return openMemoryFile(m.scope, m.name, true);
+    if (b.dataset.memAct === "promote") return memPromote(m);
     if (b.dataset.memAct === "move") return memAct(() => memPost({ action: "move", name: m.name, scope: m.scope, to: memOther(m.scope) }),
       () => { memState.open = memKey({ ...m, scope: memOther(m.scope) }); drawMemories(); });
     if (b.dataset.memAct === "forget") return memAct(() => memPost({ action: "forget", name: m.name, scope: m.scope }),

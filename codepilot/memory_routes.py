@@ -1,5 +1,5 @@
-"""The Memory view's endpoints (spec workspace-memory): the list, what you do to a memory, its file in the editor, and
-the setting. server.py routes here; memory.py knows memories. The page names a memory by scope and name, and a change
+"""The Memory view's endpoints (spec workspace-memory): the list (with when Tidy is due), what you do to a memory
+(Promote too), its file in the editor, and the setting. server.py routes here; memory.py knows memories. The page names a memory by scope and name, and a change
 by its id, never by a path. Blocking file work: the server runs these in a worker thread."""
 
 from __future__ import annotations
@@ -9,7 +9,7 @@ from pathlib import Path
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
-from . import folders, memory
+from . import folders, memory, memory_promote, memory_tidy
 from .memory import Memories, Memory, MemoryRefused
 from .store import Store
 
@@ -39,21 +39,29 @@ def listing(home: Path, store: Store, sid: str) -> dict:
     mems = _memories(home, store, sid)
     if mems.root is not None:
         mems.import_notes(store.notes_path(str(mems.root)))  # a folder opened here first: its notes come in now (1.6)
+    left_out = mems.given().left_out
+    tidy = memory_tidy.due(home, mems, left_out)
+    unused = set(tidy["unused"])
     shown = []
     for m in mems.list():
         row = {k: v for k, v in m.public().items() if k != "path"}
         row["stale"] = memory.stale(m, mems.folders) if not m.error else []
+        row["unused"] = f"{m.scope}/{m.name}" in unused  # not read for 90 days: Tidy shows it, nothing removes it (5.4)
         shown.append(row)
     return {"mode": memory.settings(home)["mode"], "memories": shown, "pending": mems.pending(),
-            "left_out": mems.given().left_out,
+            "left_out": left_out, "tidy": tidy,
             "project": {"name": mems.root.name, "path": str(mems.root)} if mems.root else None}
 
 
 def act(home: Path, store: Store, sid: str, data: dict) -> dict:
-    """add, move, forget, undo, keep or discard: the change it made (for Undo), and the new list."""
+    """add, move, forget, undo, keep, discard or promote: the change it made (for Undo), and the new list. Promote
+    answers with the steering doc as a change to review (a project memory) or as a draft (a global one) instead."""
     mems = _memories(home, store, sid)
     action = data.get("action")
     change = None
+    if action == "promote":
+        made = memory_promote.promote(mems, store, sid, _text(data, "name"), _text(data, "scope"))
+        return {**made, "change": None, "list": listing(home, store, sid)}
     if action == "add":
         fields = data.get("memory")
         if not isinstance(fields, dict):
@@ -72,7 +80,7 @@ def act(home: Path, store: Store, sid: str, data: dict) -> dict:
     elif action == "discard":
         mems.discard(_text(data, "pending"))
     else:
-        raise MemoryRefused("action must be add, move, forget, undo, keep or discard")
+        raise MemoryRefused("action must be add, move, forget, undo, keep, discard or promote")
     return {"change": {"id": change.id, "action": change.action, "name": change.name, "scope": change.scope}
             if change else None, "list": listing(home, store, sid)}
 
