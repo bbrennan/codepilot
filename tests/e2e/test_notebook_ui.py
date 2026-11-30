@@ -125,7 +125,7 @@ def test_without_the_cleaning_script_html_is_shown_as_text(page, server, session
     write(server, [code("x", count=1, outputs=[{"output_type": "display_data", "metadata": {},
                                                 "data": {"text/html": "<b id='bold'>bold</b><img src=x onerror="
                                                                       "\"window.__ran = 1\">", "text/plain": "x"}}])])
-    page.route("**/static/vendor/purify.min.js", lambda route: route.abort())
+    page.route("**/static/vendor/purify.min.js*", lambda route: route.abort())  # (its link carries ?v=)
     page.expected_errors = ["net::ERR_FAILED"]  # (the script held back)
     open_app(page)
     open_nb(page)
