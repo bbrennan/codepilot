@@ -69,3 +69,15 @@ def find(content: str, old: str, new: str) -> tuple[int, str | None]:
         if count:
             return count, content.replace(o, n, 1) if count == 1 else None
     return 0, None
+
+
+def unified(rel: str, before: str, after: str) -> str:
+    """A unified diff of two texts, as a change is shown. Every line is terminated so a missing final newline can't glue
+    a - line to the next + line; shown in "\\n", since a change keeps the file's line endings and "\\r" would only add
+    noise to every line."""
+    import difflib
+
+    def lines(text: str) -> list[str]:
+        return [ln if ln.endswith("\n") else ln + "\n" for ln in lf(text).splitlines(keepends=True)]
+
+    return "".join(difflib.unified_diff(lines(before), lines(after), fromfile=f"a/{rel}", tofile=f"b/{rel}"))

@@ -360,7 +360,7 @@ class Agent:
 
     def _spec_blocks(self, sess: Session, root: Path | None, tu: dict) -> str | None:
         """Before the task list is approved, a spec session plans; it doesn't edit code."""
-        if sess.mode != "spec" or tu["name"] != "propose_edit" or root is None:
+        if sess.mode != "spec" or tu["name"] not in ("propose_edit", "edit_notebook") or root is None:
             return None
         name = (self.store.get_session(sess.id).context_state or {}).get("spec")
         spec = specs.get(root, name) if name else None
@@ -397,7 +397,7 @@ class Agent:
     def _file_steering(self, ctx: ToolContext, tu: dict) -> list:
         """fileMatch docs for a file the model just read or edited (each loads once per session), as (doc, the folder
         it belongs to) pairs: its file references resolve there."""
-        if tu["name"] not in ("read_file", "propose_edit") or ctx.root is None:
+        if tu["name"] not in ("read_file", "propose_edit", "read_notebook", "edit_notebook") or ctx.root is None:
             return []
         try:
             path = ctx.resolve(str(tu["input"].get("path", "")), must_exist=False)
@@ -1246,7 +1246,8 @@ def history_events(store: Store, session_id: str) -> list[dict]:
                 if pics:
                     event["images"] = pics
                 events.append(event)
-                ref = re.match(r"(?:Proposed|Applied) change #(\d+)", out) if tu["name"] == "propose_edit" else None
+                ref = re.match(r"(?:Proposed|Applied) change #(\d+)", out) \
+                    if tu["name"] in ("propose_edit", "edit_notebook") else None
                 if ref:  # redraw the change where it was proposed, with its current status
                     events.append({"type": "proposal_ref", "id": int(ref.group(1))})
     return events + dismissed + [event for _, event in runs]

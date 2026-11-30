@@ -44,11 +44,16 @@ function renderGitView(g) {
     if (r.files?.length) state.git.roots.add(r.root);
   }
   gitWork.shown = repos;
-  const list = $("#gitList"), focus = gitFocusNow(list);
-  list.innerHTML = (g?.git ? "" : `<div class="hint" style="padding:0 14px">Not a git repository.</div>`)
+  const list = $("#gitList");
+  const html = (g?.git ? "" : `<div class="hint" style="padding:0 14px">Not a git repository.</div>`)
     + repos.map((r) => (r.key ? `<div class="group-head" title="${esc(tilde(r.path))}">${esc(r.name)} <span class="muted">· ${esc(r.branch)}</span></div>` : "") + gitListHtml(r)).join("");
+  // The page asks git again often (the view opening, Refresh, each turn's end), and usually nothing has changed: then
+  // the list is left as it is, so the control you're on, the one under the mouse and a click half made stay put.
+  const redraw = html !== gitWork.drawn || !list.firstChild || list.firstChild !== gitWork.first;
+  const focus = redraw ? gitFocusNow(list) : null;
+  if (redraw) { list.innerHTML = html; Object.assign(gitWork, { drawn: html, first: list.firstChild }); }
   for (const r of repos) gitBoxState(r.key);
-  gitFocusBack(list, focus);
+  gitFocusBack(list, focus); // (after the boxes' state: never onto a Commit that has just been disabled)
   markTree();
 }
 

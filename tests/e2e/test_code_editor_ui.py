@@ -5,8 +5,8 @@ import sys
 
 import pytest
 from test_keyboard_access_ui import audit
-from uihelpers import (editor_caret_line, editor_has_focus, editor_open, editor_text, editor_top_line, focus_editor,
-                       open_app, type_in_editor, wait_editor, wait_editor_top_line)
+from uihelpers import (EDITOR, SCROLLER, editor_caret_line, editor_has_focus, editor_open, editor_text, editor_top_line,
+                       focus_editor, open_app, type_in_editor, wait_editor, wait_editor_top_line)
 
 BUNDLE = "**/static/vendor/codemirror.min.js"
 
@@ -494,6 +494,36 @@ def test_switching_tabs_keeps_the_editors_caret_and_top_line(page, server, sessi
     page.locator("#editorTabs [data-tab='file:long.py']").click()
     wait_editor_top_line(page, top)
     assert editor_caret_line(page) == 150
+
+
+def test_the_editors_place_is_kept_when_the_tab_is_switched_in_the_frame_it_scrolled(page, server, session):
+    # What CI's slow runners did: go to line puts line 131 at the top in CodeMirror's next frame, and the tab is
+    # switched before the browser delivers that scroll's event, which then arrives at the removed editor (scrollTop 0).
+    # Done here in one frame: the click runs in the animation frame just after CodeMirror's, which did the scroll.
+    edit(page, server, "long.py", "".join(f"value_{i} = {i}\n" for i in range(1, 301)))
+    page.evaluate("openFile('agent/core.py')")
+    page.locator("#editorTabs [data-tab='file:long.py']").click()
+    wait_editor(page)
+    scrolled = page.evaluate("""(sel) => new Promise((done) => {
+      const host = document.querySelector(sel), el = (%s)(host);
+      codeEditor().goToLine(150);
+      requestAnimationFrame(() => { const top = Math.floor(el.scrollTop / 20) + 1;
+        document.querySelector("#editorTabs [data-tab='file:agent/core.py']").click(); done(top); }); })""" % SCROLLER,
+                             EDITOR)
+    assert scrolled == 131  # (CodeMirror had scrolled; its event hadn't come)
+    page.locator("#editor code", has_text="a - b").wait_for()
+    page.locator("#editorTabs [data-tab='file:long.py']").click()  # (the late event has come by now: frames passed)
+    wait_editor_top_line(page, 131)
+    assert editor_caret_line(page) == 150
+
+
+def test_a_jump_in_the_frame_the_editor_scrolled_goes_where_it_was_sent(page, server, session):
+    # Going to a line of the file being edited (a search hit, ⌘P's name:line) redraws the editor: the place kept as it
+    # goes is the scroll it hadn't heard of yet only if nothing has sent the tab elsewhere since.
+    edit(page, server, "long.py", "".join(f"value_{i} = {i}\n" for i in range(1, 301)))
+    page.evaluate("""(sel) => { (%s)(document.querySelector(sel)).scrollTop = 200 * 20; openFile('long.py', 40); }"""
+                  % SCROLLER, EDITOR)
+    wait_editor_top_line(page, 33)  # (place.js: jumpTop, a few lines above the one asked for)
 
 
 def test_the_editors_caret_and_draft_come_back_after_a_reload(page, server, session):

@@ -463,7 +463,34 @@ function a11yFocus(sel) {
   a11yDecorateIn(el); el.focus({ preventScroll: true });
 }
 // (window.a11y?.…: app.js may draw before this script has loaded, and this catches up below.)
+// ---- a notebook's cells (notebookview.js)
+// One tab stop: the current cell. Up and Down (Home, End) move it, Shift extends the cells picked; Tab goes into the
+// current cell's own buttons and links, and every other cell's are out of the Tab order until it's the current one.
+const A11Y_IN_CELL = "button, a[href], input, select, textarea, [tabindex]:not(.nb-cell)";
+function a11yNotebookAt(n, focus) {
+  const cells = [...document.querySelectorAll("#nbCells .nb-cell")]; if (!cells.length) return;
+  const cur = cells.find((c) => +c.dataset.cell === n) || cells[0];
+  for (const c of cells) {
+    const on = c === cur;
+    c.tabIndex = on ? 0 : -1;
+    on ? c.setAttribute("aria-current", "true") : c.removeAttribute("aria-current");
+    for (const el of c.querySelectorAll(A11Y_IN_CELL)) el.tabIndex = on ? 0 : -1;
+  }
+  if (focus) { cur.focus({ preventScroll: true }); cur.scrollIntoView({ block: "nearest" }); }
+}
+function a11yNotebookRendered(tab) { a11yNotebookAt(tab.cell || tab.topCell || 1, false); }
+document.addEventListener("keydown", (e) => {
+  const cell = e.target; if (!cell.matches?.("#nbCells .nb-cell") || e.altKey || e.metaKey || e.ctrlKey || e.isComposing) return;
+  const tab = activeFileTab(), cells = [...document.querySelectorAll("#nbCells .nb-cell")], i = cells.indexOf(cell);
+  if (e.key === "Enter" && !e.shiftKey && tab) { e.preventDefault(); nbEdit(tab, +cell.dataset.cell); return; } // notebookedit.js
+  const to = { ArrowDown: cells[i + 1], ArrowUp: cells[i - 1], Home: cells[0], End: cells.at(-1) }[e.key];
+  if (!to || !tab) return;
+  e.preventDefault();
+  nbPick(tab, +to.dataset.cell, e.shiftKey); // (notebookview.js: it calls back here, and focus moves)
+});
+
 window.a11y = { treeRendered: a11yTreeRendered, tabsRendered: a11yTabsRendered, panelTabsShown: a11yPanelTabsShown,
-  viewChanged: a11yViewChanged, menu: a11yMenu, focus: a11yFocus, announce: a11yAnnounce, turnState: a11yTurnState };
+  viewChanged: a11yViewChanged, menu: a11yMenu, focus: a11yFocus, announce: a11yAnnounce, turnState: a11yTurnState,
+  notebookRendered: a11yNotebookRendered, notebookCell: a11yNotebookAt };
 a11yTabsRendered();
 if ($("#tree .row")) a11yTreeRendered();

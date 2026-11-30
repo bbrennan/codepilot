@@ -88,8 +88,8 @@ function hydrateIcons(root = document) {
     el.dataset.iconDone = "1";
   }
 }
-const TOOL_ICONS = { read_file: "eye", list_files: "files", search_code: "search", git: "branch", run_tests: "beaker", run_command: "terminal",
-  propose_edit: "edit", explore: "sparkle", update_plan: "list", open_workspace: "folderOpen", list_traces: "pulse", trace_outline: "pulse",
+const TOOL_ICONS = { read_file: "eye", read_notebook: "eye", list_files: "files", search_code: "search", git: "branch", run_tests: "beaker", run_command: "terminal",
+  propose_edit: "edit", edit_notebook: "edit", explore: "sparkle", update_plan: "list", open_workspace: "folderOpen", list_traces: "pulse", trace_outline: "pulse",
   search_traces: "pulse", read_trace: "pulse", load_skill: "brain", remember: "brain", cloudwatch_logs: "server",
   write_spec: "list", update_task: "list" }; // spec steps: the Specs view's icon
 const EXT_COLORS = { py: "var(--syn-fn)", js: "var(--syn-type)", ts: "var(--syn-fn)", tsx: "var(--syn-fn)", jsx: "var(--syn-type)", json: "var(--syn-num)",
@@ -245,13 +245,7 @@ async function pollSessions() {
 }
 $("#sessionList").addEventListener("click", async (e) => {
   const del = e.target.closest("[data-del]");
-  if (del) {
-    e.stopPropagation();
-    if (!confirm("Delete this session and its history?")) return;
-    await api(`/api/sessions/${del.dataset.del}`, { method: "DELETE" });
-    if (del.dataset.del === state.sid) { state.sid = null; store("cp-session", ""); renderChatEmpty(); resetPlan(); } // (its Progress too)
-    loadSessions(); return;
-  }
+  if (del) { e.stopPropagation(); deleteSession(del.dataset.del); return; } // sessions.js
   const row = e.target.closest(".session"); if (row) openSession(row.dataset.id);
 });
 async function newSession(repo) {
@@ -342,7 +336,7 @@ $("#collapseTreeBtn").onclick = () => { state.expanded.clear(); renderTree(); };
 async function fetchDir(path) {
   if (state.tree.has(path)) return state.tree.get(path);
   const d = await api(`/api/sessions/${state.sid}/files?path=${encodeURIComponent(path)}`);
-  state.tree.set(path, d.entries || []); disk.dirs.set(path, d.stamp);
+  state.tree.set(path, d.entries || []); diskOf(state.sid).dirs.set(path, d.stamp);
   return d.entries || [];
 }
 
@@ -350,9 +344,16 @@ async function fetchDir(path) {
 // changes something. The page asks every 2 s (while visible) and straight after each agent step, for a stamp
 // of each folder shown and the mtime of each open file; only what changed is reloaded.
 const disk = { dirs: new Map(), git: new Map(), busy: false, sid: null, warned: new Set() };
+// The stamps are one session's: another starts them again. Wherever one is written (the tree's listings, too), not only
+// in checkDisk: there, the first check after a load threw away what the listings had stamped, so every folder looked
+// changed, and the tree was listed again and the Changes list redrawn under your focus.
+function diskOf(sid) {
+  if (disk.sid !== sid) { disk.sid = sid; disk.dirs.clear(); disk.git.clear(); disk.warned.clear(); }
+  return disk;
+}
 async function checkDisk() {
   if (!state.sid || !state.workspace || disk.busy || document.hidden) return;
-  if (disk.sid !== state.sid) { disk.sid = state.sid; disk.dirs.clear(); disk.git.clear(); disk.warned.clear(); }
+  diskOf(state.sid);
   const dirs = [...new Set([".", ...state.expanded, ...openAddedFolders()])].filter((p) => state.tree.has(p)); // (folders.js)
   const tabs = state.tabs.filter((t) => t.kind === "file" && !t.global && t.content != null && t.mtime);
   if (!dirs.length && !tabs.length) return;
@@ -375,6 +376,7 @@ async function checkDisk() {
       if (m === undefined || m === tab.mtime) continue;
       gitChanged = true; // (an edit in place changes no folder's stamp)
       if (m === null) { tab.mtime = null; if (!disk.warned.has(tab.path)) { disk.warned.add(tab.path); toast(`${tab.path} was deleted on disk.`); } continue; }
+      if (tab.nb && await reloadNotebook(tab, m)) continue; // notebookview.js: its cells, the place kept, a cell being edited marked
       if (tab.dirty) { // never overwrite unsaved edits; saving asks before replacing the newer file
         if (!disk.warned.has(tab.path + m)) { disk.warned.add(tab.path + m); toast(`${tab.path} changed on disk. Your unsaved edits are kept; saving will ask before overwriting.`); }
         continue;
@@ -592,6 +594,7 @@ function bindWelcome() {
 // file tab
 async function openFile(path, line, view) { // view: "preview" opens Markdown rendered; otherwise it opens as raw text
   if (!state.sid || !state.workspace) return toast("Open a folder first.", true);
+  if (isNotebook(path)) return openNotebook(path, line, view); // notebookview.js: its cells, and line is a cell
   const id = "file:" + path;
   const existing = state.tabs.find((t) => t.id === id);
   if (existing && existing.content != null) { if (view) { existing.view = view; if (view === "preview" && existing.editing) existing.editPreview = true; } existing.flash = line || null; if (line) { existing.sel = null; existing.topLine = jumpTop(line); } state.active = id; renderEditor(); return; }
@@ -615,6 +618,7 @@ function highlight(text, path) {
 }
 function renderFileTab(tab) {
   if (tab.editing) return renderEditTab(tab);
+  if (tab.nb && (tab.view !== "json" || tab.tooLarge)) return renderNotebookTab(tab); // notebookview.js
   if (isMarkdown(tab.path) && tab.view === "preview") return renderDocTab(tab); // raw text by default, like VS Code
   const lines = tab.content.split("\n");
   if (lines.length > 1 && lines[lines.length - 1] === "") lines.pop();
@@ -625,7 +629,7 @@ function renderFileTab(tab) {
       <span class="spacer"></span><span class="muted ed-count">${selLabel ? selLabel.replace("lines", "L").replace("line", "L") : lines.length === 1 ? "1 line" : lines.length + " lines"}</span>
       <button class="btn" id="fAdd" title="Reference in chat">${icon("at")}${lbl(sel ? "Add lines" : "Add to chat")}</button>
       <button class="btn" id="fAsk" title="Ask codepilot about this file">${icon("sparkle")}${lbl("Ask")}</button>
-      ${isMarkdown(tab.path) ? viewSwitch("source") : ""}
+      ${isMarkdown(tab.path) ? viewSwitch("source") : tab.nb ? notebookSwitch("json") : ""}
       ${tab.readonly ? `<span class="muted" title="Edit it in its own tool's folder">read-only</span>` : tab.encoding ? "" : `<button class="btn" id="fEdit" title="Edit this file">${icon("edit")}${lbl("Edit")}</button>`}
       <button class="btn ghost" id="fCopy" title="Copy path (right-click a file for more)">${icon("copy")}</button>
       <button class="btn ghost" id="fReload" title="Reload from disk">${icon("refresh")}</button></div>${encodingNote(tab)}
@@ -676,7 +680,14 @@ function renderDoc(src, baseDir) {
   const fm = text.match(/^---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/);
   const body = fm ? text.slice(fm[0].length) : text;
   if (!docParser || !window.DOMPurify) return md(body); // vendor scripts missing: basic rendering
-  const html = DOMPurify.sanitize(docParser.parse(body), { FORBID_TAGS: ["style", "form", "button", "textarea", "select"], FORBID_ATTR: ["style"] });
+  const wrap = cleanDocHtml(docParser.parse(body), baseDir);
+  if (fm) wrap.insertAdjacentHTML("afterbegin", `<div class="front-matter"><span>front matter</span><pre>${esc(fm[1])}</pre></div>`);
+  return wrap.innerHTML;
+}
+// HTML as the preview draws it, cleaned (DOMPurify must be there: callers check), in a detached element. Also a
+// notebook's HTML outputs (notebookview.js), so they're drawn by exactly the same rules.
+function cleanDocHtml(dirty, baseDir) {
+  const html = DOMPurify.sanitize(dirty, { FORBID_TAGS: ["style", "form", "button", "textarea", "select"], FORBID_ATTR: ["style"] });
   const wrap = document.createElement("div");
   wrap.innerHTML = html;
   const seen = new Map();
@@ -699,8 +710,7 @@ function renderDoc(src, baseDir) {
     if (lang === "mermaid") { const div = document.createElement("div"); div.className = "mermaid-block"; div.dataset.src = code.textContent; code.parentElement.replaceWith(div); return; }
     if (window.hljs && lang && hljs.getLanguage(lang)) { try { code.innerHTML = hljs.highlight(code.textContent, { language: lang, ignoreIllegals: true }).value; } catch { /* plain */ } }
   });
-  if (fm) wrap.insertAdjacentHTML("afterbegin", `<div class="front-matter"><span>front matter</span><pre>${esc(fm[1])}</pre></div>`);
-  return wrap.innerHTML;
+  return wrap;
 }
 let mermaidReady = null;
 function loadScript(src) { return new Promise((res, rej) => { const el = document.createElement("script"); el.src = src; el.onload = res; el.onerror = () => rej(new Error(`couldn't load ${src}`)); document.head.appendChild(el); }); }
@@ -872,7 +882,7 @@ function renderDiffTab(tab) {
       ${propActions(p)}
       <button class="btn ghost" id="dOpen">${icon("file")}Open file</button></div>
     <div class="ed-scroll">${diffHtml(p.diff)}</div>`;
-  $("#dOpen").onclick = () => openFile(p.path);
+  $("#dOpen").onclick = () => openFile(p.path, changeCell(p)); // (notebookview.js: a notebook opens at the change's cell)
 }
 // ---------------------------------------------------------------- review: the bar above the composer and the Review tab
 function renderReviewBar() {
@@ -990,7 +1000,7 @@ function renderReviewTab(tab) {
   bindReceipt($("#editor"));
   $(".rv-item.on").scrollIntoView({ block: "nearest" }); // (a redraw starts the list at the top: j and k keep it in view)
   $(".rv-list").onclick = (e) => { const it = e.target.closest("[data-rv]"); if (it) { tab.sel = +it.dataset.rv; renderReviewTab(tab); } };
-  $("#rvOpen").onclick = () => openFile(p.path);
+  $("#rvOpen").onclick = () => openFile(p.path, changeCell(p)); // (notebookview.js)
   $("#rvApplyAll") && ($("#rvApplyAll").onclick = () => bulkProposals("apply"));
   const ask = () => { const t = $("#rvAsk").value.trim(); if (!t) return; setInput(`About change #${p.id} to ${p.path}: ${t}`); send(); };
   $("#rvAskBtn").onclick = ask;

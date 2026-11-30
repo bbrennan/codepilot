@@ -97,6 +97,11 @@ history. To go back to one:
 - or open **Sessions** in the sidebar (what codepilot shows the first time): sessions grouped by folder, the folder you
   used last first, with a search box.
 
+**Deleting a session** (its conversation and history; its files are untouched) asks first, wherever you do it: the
+trash button on a session in the chat title's list (on the row under the mouse or the keys) or in **Sessions** (on
+hover), **Delete session** in a session's right-click menu in **Sessions**, or ⇧⌘P **Delete this session** for the one
+you're in.
+
 When a folder opens, codepilot reads:
 - its steering: `.codepilot/steering/`, your global `~/.codepilot/steering/`, and other tools' files
   (`AGENTS.md`, `CLAUDE.md`, `.kiro/steering/`, `.cursor/rules/`, Copilot instructions). See
@@ -208,6 +213,73 @@ whole file as previewed, so it applies only while the file is exactly as it was:
 (you, codepilot, another program), it's out of date, and the Search view says so with **Preview again**. **Apply all**
 applies codepilot's changes first and then yours: if codepilot changed the same file, yours is out of date, said in a
 notification with **Preview again**, which takes codepilot's change in.
+
+### Notebooks
+
+A Jupyter notebook (`.ipynb`) opens as a notebook: its cells in order, Markdown drawn, code highlighted in the
+notebook's language, and under each code cell what it saved when it last ran. Each cell shows its number, and a code
+cell its run number (`[7]`, or `[ ]` if it hasn't run). The bar says how many cells there are and the kernel's name.
+
+- **Outputs** are shown as Jupyter shows them: printed text and results as text; an error as its name, message and
+  traceback (without the terminal's colour codes); PNG, JPEG, GIF and SVG charts as images no wider than the cell; a
+  DataFrame's HTML table drawn, scrolling sideways inside its cell when it's wide. An output that needs script to
+  draw (a widget, Plotly, Bokeh) is shown as its plain text, with its type and "not shown here". An output taller than
+  about 30 lines is cut, with **Show all**. An image attached to a Markdown cell is shown.
+- **Nothing in a notebook runs here.** Markdown cells and HTML outputs go through the same cleaning as Markdown
+  preview: no script, no frame, no form, no `javascript:` link. If the cleaning script can't load, HTML outputs are
+  shown as text. An image in an HTML output that comes from the web (`<img src="https://…">`) is loaded, as it is in
+  Markdown preview: that site sees the request.
+- **Notebook** and **JSON** switch views. JSON is the file's text, with **Edit** as for any file (over 2 MB it says
+  it's too large to show as text; the Notebook view opens notebooks up to 50 MB). A file that can't be read as a
+  notebook says why (not JSON, a merge conflict, a format older than 4) and offers the JSON.
+- **When the file changes on disk** (Jupyter saving, git, a change of codepilot's applied), the notebook redraws with
+  the cell that was at the top still at the top.
+- **Referencing cells.** Each cell has **Add to chat**, which puts `@notebook.ipynb:4` (its number) in the message
+  box, `:3-5` for cells picked with Shift, and **Copy** for its source. ⌘L does the same for the cells picked.
+  `@notebook.ipynb` attaches the notebook as codepilot reads it (each cell's source, and its outputs in short: the
+  first lines of text, an error's last frames, an image's type and size), never its JSON; `@notebook.ipynb:3-5`
+  attaches cells 3 to 5.
+- **codepilot reads cells, not JSON.** It reads a notebook as you see it: each cell's number, id, type and source,
+  and its outputs in short (an image as its type and size, never its bytes as text). It can ask for some cells (one, a
+  range, or by id) and for their outputs whole, with the images themselves, so it can look at a chart. A notebook too
+  long to read at once is read as far as it fits, with the rest listed one line per cell for it to ask for. Its plain
+  file tool refuses a notebook and points it at the notebook tool.
+- **codepilot changes cells as changes you review.** It replaces a cell's source, inserts cells (after a cell, or
+  at the top), or deletes a cell, and each change waits in Review like any other: Apply, Reject, Undo, auto-apply,
+  Verify and undoing a turn work as they do for a file. Only the cells it names change: every other cell, the
+  notebook's metadata, its key order, indentation, line endings and final newline stay byte for byte as they were.
+  Changing a code cell's source clears its outputs and run number, and the change says so before you apply it
+  ("outputs: 3, cleared"). A change that would leave the notebook broken isn't proposed. Inserting into a notebook
+  that doesn't exist proposes a new one, as Jupyter would write it. A change goes out of date when its cell changes
+  (you, Jupyter or git). An applied change shows in the open notebook at once, where you were, and **Open file** on
+  a change opens the notebook at its cell. Its plain edit tool refuses a notebook, and **Preview replace** (Search)
+  leaves notebooks out and names them with the other files it skipped. Wherever a mode stops codepilot proposing
+  changes (Ask, Plan, Bug-hunt, Review, and a mode of yours that blocks `propose_edit`), it can't change cells either.
+- **You change cells.** **Edit** on a cell (or Enter on it) opens its source in the code editor, in place: ⌘S saves
+  it, and Escape or **Done** goes back to the cell (asking first if there are unsaved changes). One cell is edited at
+  a time. A cell's **⋯** adds a code or Markdown cell below (which opens to be written), moves it up or down, clears
+  its outputs, or deletes it, with **Undo** in the notice; **Clear all outputs** is in the bar. Your changes follow
+  the same rules as codepilot's: only the cell changes, and saving a code cell's source clears its outputs. If the
+  file changed on disk since it was shown, saving asks first, and then writes only your cell over it. While you edit
+  a cell the notebook isn't redrawn under you: it says "changed on disk". An unsaved cell is kept when you switch tabs
+  and when the page reloads (the tab shows ● as for any unsaved file). A change of codepilot's waiting for another cell
+  still applies after you save; one waiting for the cell you changed goes out of date, and a notice says so.
+- **Run all** in the bar runs the whole notebook with your own Jupyter, in a new terminal named for it, which you can
+  watch and stop with Ctrl+C: `jupyter nbconvert --to notebook --execute --inplace --allow-errors <notebook>` (set
+  `CODEPILOT_NOTEBOOK_RUN_CMD` for another; see [configuration.md](configuration.md)). Every cell runs, and a cell that
+  fails keeps its error. When the run has written the file, the notebook redraws with the new outputs, says how many
+  cells ran and how many failed, and brings the first failed cell into view. A cell being edited is saved first (Run
+  all asks) and closed. If the command's program isn't installed, Run all says what to install instead of failing in
+  the terminal. An error offers **Ask codepilot**, which puts the cell's reference and a question in the message box.
+  There's no live kernel: one cell can't be run on its own, and nothing is kept between runs. codepilot is told the
+  same command, so it can run a notebook through its command tool, which asks you first as for any command.
+- **Changes to a notebook are shown by cell**, in Review, in a change's card in the chat and in the Changes view: each
+  changed cell under a heading with its number and type (`cell 4 · code`), its source lines added and removed. A cell
+  added, deleted or moved is shown as that. Outputs are never shown in a diff: a changed output is one line
+  ("outputs: 3, cleared", "outputs changed").
+- **By keyboard** the cells are one Tab stop: Up and Down move between them (Home, End), Shift extends the cells
+  picked, and Tab goes into the current cell's buttons. A click picks a cell (Shift-click, several). After a reload
+  the tab comes back at the cell it was on.
 
 ### Tabs come back
 

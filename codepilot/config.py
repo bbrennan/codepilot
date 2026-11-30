@@ -143,6 +143,8 @@ class Config:
     # Verification receipts: pending changes are tested on a copy of the workspace before review
     verify: bool = True
     verify_timeout: int = 600
+    # Run all on a notebook (and what codepilot is told to run): the notebook's path is added, quoted for the shell
+    notebook_run_cmd: str = "jupyter nbconvert --to notebook --execute --inplace --allow-errors"
     deps_check: bool = True  # package guard: look new packages up in their public registry
     prices_path: str = ""  # "" = prices.toml in the home folder
     daily_budget: float | None = None  # USD; stop before the next model call once today's cost reaches it
@@ -205,6 +207,8 @@ class Config:
             context7_api_key=_env("CONTEXT7_API_KEY", default=""),
             verify=_flag("CODEPILOT_VERIFY", True),
             verify_timeout=int(_env("CODEPILOT_VERIFY_TIMEOUT", default="600")),
+            notebook_run_cmd=_env("CODEPILOT_NOTEBOOK_RUN_CMD",
+                                  default="jupyter nbconvert --to notebook --execute --inplace --allow-errors"),
             deps_check=_flag("CODEPILOT_DEPS_CHECK", True),
             prices_path=_env("CODEPILOT_PRICES", default=""),
             daily_budget=float(_env("CODEPILOT_DAILY_BUDGET", default="0")) or None,

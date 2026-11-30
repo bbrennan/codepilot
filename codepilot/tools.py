@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import difflib
 import errno
 import fnmatch
 import json
@@ -17,8 +16,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from . import (checks, deps_guard, folders, github, gitcmd, images, plans, procenv, skills, spec_profiles, specs,
-               steering, task_tests, task_tree, textfile, traces, webtools)
+from . import (checks, deps_guard, folders, github, gitcmd, images, notebook, plans, procenv, skills, spec_profiles,
+               specs, steering, task_tests, task_tree, textfile, traces, webtools)
 from .config import Config
 from .store import Store
 
@@ -165,6 +164,7 @@ def list_files(ctx: ToolContext, path: str = ".", pattern: str = "", limit: int 
 
 
 def read_file(ctx: ToolContext, path: str, start_line: int = 1, end_line: int | None = None) -> str:
+    _not_a_notebook(path, "read it with read_notebook")
     target = ctx.resolve(path)
     if target.is_dir():
         raise ToolError(f"{path!r} is a directory; use list_files")
@@ -750,16 +750,25 @@ def remember(ctx: ToolContext, note: str) -> str:
     return "Saved to this workspace's notes."
 
 
+def _model_propose_edit(ctx: ToolContext, path: str, old_text: str, new_text: str, reason: str = "") -> str:
+    """The model's propose_edit: a notebook is refused in front of it. edit_notebook proposes through propose_edit
+    itself, so the refusal can't be inside it."""
+    _not_a_notebook(path, "change it with edit_notebook")
+    return propose_edit(ctx, path, old_text, new_text, reason)
+
+
+def _not_a_notebook(path: str, how: str) -> None:
+    """The plain file tools refuse a notebook: its JSON is mostly outputs (base64), and editing it as text breaks it."""
+    if notebook.is_notebook(path.strip()):
+        raise ToolError(f"{path.strip()} is a notebook: {how} (cells, not JSON)")
+
+
 # -- proposals ------------------------------------------------------------------------------------
 
 
 def unified_diff(rel: str, before: str, after: str) -> str:
-    def lines(text: str) -> list[str]:
-        # Terminate every line so a missing final newline can't glue a - line to the next + line. Shown in "\n": a
-        # change keeps the file's line endings, so "\r" would only add noise to every line.
-        return [ln if ln.endswith("\n") else ln + "\n" for ln in textfile.lf(text).splitlines(keepends=True)]
-
-    return "".join(difflib.unified_diff(lines(before), lines(after), fromfile=f"a/{rel}", tofile=f"b/{rel}"))
+    """Every proposal's diff is made here: a notebook's by cell (notebook.py), any other file's as text."""
+    return notebook.diff(rel, before, after) if notebook.is_notebook(rel) else textfile.unified(rel, before, after)
 
 
 def proposal_view(proposal, diff: str) -> dict:
@@ -845,6 +854,8 @@ def revert_proposal(root: Path, proposal, added: Sequence[Path] = ()) -> None:
 
 
 def build_tools(cfg: Config) -> list[Tool]:
+    from . import notebook_tools  # (it builds on this module)
+
     s, i, n = {"type": "string"}, {"type": "integer"}, {"type": "number"}
     tools = [
         Tool("open_workspace", "Switch this session to a directory on this machine (absolute path or ~/...). "
@@ -856,6 +867,14 @@ def build_tools(cfg: Config) -> list[Tool]:
                    "limit": i}), list_files),
         Tool("read_file", "Read a file with line numbers. Reads 500 lines by default; use start_line/end_line "
              "for more.", _obj({"path": s, "start_line": i, "end_line": i}, ["path"]), read_file),
+        Tool("read_notebook", "Read a Jupyter notebook (.ipynb) as cells: each cell's number, id, type and source, and "
+             "its outputs in short (the first lines of text, an error's last frames, an image's type and size). "
+             "`cells` picks some: a number '4', a range '3-5' or an id. outputs='full' gives those cells' outputs "
+             "whole, with their images attached so you can look at a chart. To run a whole notebook, use run_command "
+             f"with: {cfg.notebook_run_cmd} <path>",
+             _obj({"path": s, "cells": {**s, "description": "e.g. '4', '3-5', '7-' or a cell id; empty for all"},
+                   "outputs": {"type": "string", "enum": ["summary", "full"]}}, ["path"]),
+             notebook_tools.read_notebook),
         Tool("search_code", "Regex search over workspace files (Python `re` syntax). Returns file:line: text.",
              _obj({"pattern": s, "path": s, "glob": {**s, "description": "e.g. '*.py'"}, "max_results": i},
                   ["pattern"]), search_code),
@@ -904,7 +923,20 @@ def build_tools(cfg: Config) -> list[Tool]:
              "written until the user approves. Combine nearby changes into one edit.",
              _obj({"path": s, "old_text": s, "new_text": s,
                    "reason": {**s, "description": "One line: why this change"}},
-                  ["path", "old_text", "new_text"]), propose_edit, read_only=False),
+                  ["path", "old_text", "new_text"]), _model_propose_edit, read_only=False),
+        Tool("edit_notebook", "Change a Jupyter notebook's cells (never edit its JSON with propose_edit): replace one "
+             "cell's source, insert cells after a cell (or at the top with cell ''), or delete a cell. Name cells by "
+             "id (as read_notebook shows them), or by number in a notebook without ids. Only the named cells change. "
+             "Changing a code cell's source clears its outputs and run number. Like propose_edit, nothing is written "
+             "until the user approves; inserting into a path that doesn't exist proposes a new notebook.",
+             _obj({"path": s, "action": {"type": "string", "enum": ["replace", "insert", "delete"]},
+                   "cell": {**s, "description": "The cell to replace or delete, or to insert after ('' = the top)"},
+                   "source": {**s, "description": "replace: the cell's new source"},
+                   "cells": {"type": "array", "description": "insert: the new cells, in order",
+                             "items": _obj({"cell_type": {"type": "string", "enum": ["code", "markdown", "raw"]},
+                                            "source": s}, ["cell_type", "source"])},
+                   "reason": {**s, "description": "One line: why this change"}}, ["path", "action"]),
+             notebook_tools.edit_notebook, read_only=False),
         Tool("update_plan", "Show the user a checklist for multi-step work and keep it current: send the full "
              "list each time with each item's status (todo, doing, done).",
              _obj({"items": {"type": "array", "items": _obj({"text": s, "status": {

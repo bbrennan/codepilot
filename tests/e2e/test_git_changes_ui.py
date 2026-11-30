@@ -652,6 +652,40 @@ def test_discard_by_keyboard_and_focus_after(page, server, session):
     audit(page, "Changes with Discard")
 
 
+def test_the_first_disk_check_after_load_changes_nothing_on_the_page(page, server, session):
+    # It used to forget what the tree's listings had stamped (its stamps were per session, and it was on none yet), so
+    # every folder looked changed: the tree was listed again and the Changes list redrawn under your focus.
+    changed(server, "agent/core.py")
+    open_app(page)
+    changes(page)
+    asked = []
+    page.on("request", lambda r: asked.append(r.url) if "/files?" in r.url or r.url.endswith("/git") else None)
+    page.evaluate("""() => { window.__shown = [document.querySelector("#gitList [data-gdiscard='agent/core.py']"),
+      document.querySelector("#tree [data-file='Makefile']")]; }""")
+    for _ in range(2):  # the first check, and the next: a reload the first started has been asked for by then
+        with page.expect_response("**/stat", timeout=10_000):
+            pass
+    assert asked == []
+    assert page.evaluate("() => window.__shown.every((el) => el.isConnected)")
+
+
+def test_a_changes_list_with_nothing_new_isnt_drawn_again(page, server, session):
+    # Opening the Changes view, Refresh, and the end of each turn ask git again. When the answer is what's shown, the
+    # list stays as it is: the button you're on, the one under the mouse, a click half made.
+    changed(server, "Makefile", "agent/core.py")
+    open_app(page)
+    changes(page)
+    page.evaluate("loadGit()")  # (one more answer than the page asked for at load: whichever of those came last)
+    button = page.locator("#gitList button[data-gdiscard='agent/core.py']")
+    button.focus()
+    page.evaluate("() => { window.__was = document.activeElement; return loadGit(); }")
+    assert page.evaluate("() => window.__was.isConnected && document.activeElement === window.__was")
+    (server.repo / "new.py").write_text("x = 1\n")  # something new is drawn, and focus stays on the same control
+    page.evaluate("loadGit()")
+    page.locator("#gitList [data-gitfile='new.py']").wait_for()
+    assert page.evaluate("document.activeElement.dataset.gdiscard") == "agent/core.py"
+
+
 def test_discard_in_an_added_folder(page, server, session, tmp_path):
     api = make_git_repo(_api_folder(tmp_path))
     full = str(api.resolve())

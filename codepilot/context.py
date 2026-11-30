@@ -257,7 +257,8 @@ class ContextManager:
                 if not tu:
                     continue
                 inp = tu.get("input") or {}
-                if tu["name"] in ("read_file", "propose_edit", "write_scratch", "trace_outline", "read_trace") \
+                if tu["name"] in ("read_file", "read_notebook", "propose_edit", "edit_notebook", "write_scratch",
+                                  "trace_outline", "read_trace") \
                         and inp.get("path") and inp["path"] not in files:
                     files.append(str(inp["path"]))
                 if tu["name"] in ("run_tests", "run_command", "run_checks"):
