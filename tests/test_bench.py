@@ -45,6 +45,21 @@ def test_run_task_end_to_end(cfg, tmp_path):
     assert applied_msg.startswith("Applied change #1")
 
 
+def test_bench_run_calls_prepare_tls_before_any_task(cfg, tmp_path, monkeypatch):
+    """bench.run must call prepare_tls once, before the first task starts, so truststore is injected before boto3
+    builds an SSLContext. Without this the ContainerMetadataFetcher's SSLContext.options setter recurses."""
+    from codepilot import bedrock
+
+    order = []
+    monkeypatch.setattr(bedrock, "prepare_tls", lambda cfg: order.append("tls"))
+
+    llm = FakeLLM([[{"text": "done"}]])
+    report = bench.run(cfg, ["pagination-off-by-one"], llm_factory=lambda c: llm,
+                       out=tmp_path, max_steps=1, progress=lambda *_: None)
+    # prepare_tls must appear exactly once and before any task result
+    assert order == ["tls"], f"prepare_tls calls: {order}"
+
+
 def test_unfixed_task_fails_and_report(cfg, tmp_path):
     task = bench.load_tasks(["shared-cart-state"])[0]
     llm = FakeLLM([[{"text": "I don't see a problem."}]])
