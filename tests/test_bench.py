@@ -54,8 +54,8 @@ def test_bench_run_calls_prepare_tls_before_any_task(cfg, tmp_path, monkeypatch)
     monkeypatch.setattr(bedrock, "prepare_tls", lambda cfg: order.append("tls"))
 
     llm = FakeLLM([[{"text": "done"}]])
-    report = bench.run(cfg, ["pagination-off-by-one"], llm_factory=lambda c: llm,
-                       out=tmp_path, max_steps=1, progress=lambda *_: None)
+    bench.run(cfg, ["pagination-off-by-one"], llm_factory=lambda c: llm,
+              out=tmp_path, max_steps=1, progress=lambda *_: None)
     # prepare_tls must appear exactly once and before any task result
     assert order == ["tls"], f"prepare_tls calls: {order}"
 
