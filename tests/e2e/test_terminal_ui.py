@@ -208,7 +208,7 @@ def test_url_in_terminal_is_cmd_clickable(page, server, session):
 
     opened = page.evaluate("""() => {
       window.__opened = null;
-      window.open = (url) => { window.__opened = url; return null; };
+      window.open = (url, target, features) => { window.__opened = url; window.__how = [target, features]; return null; };
 
       const v = [...terms.views.values()].find(v => !v.el.hidden);
       if (!v) return "no terminal view";
@@ -227,10 +227,11 @@ def test_url_in_terminal_is_cmd_clickable(page, server, session):
           found.activate(new MouseEvent("mouseup"), found.text);
           if (window.__opened) return "plain click opened: " + window.__opened;
           found.activate(new MouseEvent("mouseup", { metaKey: true }), found.text);
-          return window.__opened || "activate did not call window.open";
+          return window.__opened ? [window.__opened, ...window.__how] : "activate did not call window.open";
         }
       }
       return "url not found in buffer";
     }""")
 
-    assert opened == "http://localhost:9999/path", f"got: {opened}"
+    # A new tab, with no way back to this page: a page opened from the terminal can't redirect codepilot's tab.
+    assert opened == ["http://localhost:9999/path", "_blank", "noopener,noreferrer"], f"got: {opened}"

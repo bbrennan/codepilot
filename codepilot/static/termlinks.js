@@ -23,7 +23,8 @@ function registerUrlLinks(xterm) {
         links.push({
           range: { start: { x: col + 1, y: y + 1 }, end: { x: col + url.length, y: y + 1 } },
           text: url,
-          activate(ev, text) { if (ev.metaKey || ev.ctrlKey) window.open(text, "_blank"); },
+          // noopener: a page opened from the terminal gets no handle on this tab, so it can't redirect it.
+          activate(ev, text) { if (ev.metaKey || ev.ctrlKey) window.open(text, "_blank", "noopener,noreferrer"); },
         });
       }
       cb(links);
