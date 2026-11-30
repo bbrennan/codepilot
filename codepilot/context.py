@@ -32,7 +32,7 @@ from .store import Store
 
 DEFAULT_TOKENS_PER_CHAR = 1 / 3.0  # conservative for code until a real reply calibrates it
 MIN_CLEAR_CHARS = 800  # tool outputs shorter than this aren't worth clearing
-NEVER_CLEAR = {"load_skill", "update_plan", "remember", "open_workspace"}
+NEVER_CLEAR = {"load_skill", "update_plan", "remember", "read_memory", "open_workspace"}
 CLEARED_PREFIX = "[cleared to free context:"
 TICKET = re.compile(r"\b[A-Z][A-Z0-9]{1,9}-\d{2,6}\b")
 FILE_LINE = re.compile(r"\b[\w./-]+\.[A-Za-z]{1,5}:\d+\b")

@@ -107,7 +107,7 @@ When a folder opens, codepilot reads:
   (`AGENTS.md`, `CLAUDE.md`, `.kiro/steering/`, `.cursor/rules/`, Copilot instructions). See
   [Steering](#steering)
 - a map of its classes and functions, and its git status
-- your notes for that folder (see [Memory](#memory))
+- its memories, and your global ones (see [Memory](#memory))
 
 ## Files and folders
 
@@ -341,7 +341,7 @@ model call:
 | `/init [foundation]` | Draft a short `conventions.md` of what the code doesn't say; `foundation` drafts Kiro's `product.md`, `tech.md` and `structure.md` instead |
 | `/compact [focus]` | Summarise the conversation to free context |
 | `/retry` · `/undo` | Send your last message again · undo the last applied change |
-| `/remember <fact>` | Add a line to this folder's notes |
+| `/remember <fact>` | Add a line to this folder's notes, kept as a project fact from its next session |
 | `/export` | Download the conversation as Markdown |
 | `/terminal` · `/usage` · `/steering` | New terminal · context and tokens · steering docs |
 | `/report` (or `/bug`) · `/restart` | Report a problem · restart the server |
@@ -656,9 +656,45 @@ A session isn't a series of one-off prompts. It remembers in four layers:
    result), it searches them with the `recall` tool (BM25 keyword search, exact text back). With scope
    `workspace` it also searches earlier sessions on the same folder, e.g. "what did we decide about rounding
    last week?".
-4. **Workspace notes.** One notes file per folder, which the assistant adds to (`remember`) and you can
-   edit in the **Memory** view. Every future session on that folder reads it. Put conventions there, such
-   as "tests need `make db-up` first".
+4. **Memories.** What codepilot learns about you and the project, kept across sessions as one Markdown file each
+   in `~/.codepilot/memory/` (never in the repo). Each has a kind:
+   - **About you**: how you work and like to be worked with.
+   - **Correction**: something you told codepilot to do or stop doing, with why and how to apply it.
+   - **Project fact**: how this project is built, run or tested, and where things are.
+   - **Lesson**: what a bug or a failure taught, with why and how to avoid it.
+   - **Pointer**: where to find something outside the code (a dashboard, a document, a ticket system).
+
+   and a scope: **everywhere** (`global/`, given to every session in every folder: memories about you, and
+   corrections and lessons about how you work or about a tool or language in general) or **this project**
+   (`folders/<folder>-<hash>/`, given only to sessions on that folder: project facts and pointers, and corrections
+   and lessons about this code). A session with added folders has one project: its main folder's. Where a project
+   memory and a global one disagree (the same name, or the project's says it `overrides` the global one), the
+   project's holds in that folder.
+
+   codepilot saves a correction or a memory about you **at once** when you correct how it works or state a lasting
+   preference, and a fact, lesson or pointer when it will matter later. You can also ask ("remember that the e2e
+   tests need `make e2e-setup` once", "forget that", "that's wrong, it's…"). It updates a memory that says nearly the
+   same thing instead of adding another, asks you when a new one contradicts one it has, and never saves secrets or
+   email addresses (they're refused, saying what matched), an instruction for the task at hand, what the code or git
+   already records, or what a steering doc says. Every change and removal keeps the version before it in
+   `.history/`, so Undo restores it exactly.
+
+   At the start of a session codepilot is given memories about you and corrections in full, and a one-line index of
+   the rest, most recently used first, within about 3,000 tokens; it reads one in full (`read_memory`) before acting
+   on it. A memory naming a path in backticks that no longer exists is marked "may be out of date". What it is given
+   stays the same for the session (so prompt caching stays warm); a memory saved, changed or forgotten meanwhile, by
+   you, another session or an edit to its file, is told to codepilot at your next message. Every mode has all three
+   memory tools (they never touch your code), and the `explore` sub-agent can read memories but not change them.
+
+   The first time a folder is opened after the upgrade, its old notes file (`~/.codepilot/notes/<folder>-<hash>.md`)
+   becomes project facts, one per line, and the file is kept as `<folder>-<hash>.imported.md`. A line holding a
+   secret stays in that file and isn't imported.
+
+   **Off** (in `~/.codepilot/memory/settings.json`, `"mode": "off"`) gives codepilot no memories at the next session
+   and switches the three tools off at once.
+
+   Until the Memory view lists memories, its **Workspace notes** box still writes the old notes file: what you
+   save there is kept as project facts at the folder's next session.
 
 Start a fresh session when you switch to an unrelated task. It's cheaper, and focus improves.
 
@@ -860,5 +896,5 @@ word as they stream.
 - **Reference files** with `@` instead of describing where things are.
 - **Install the analysers** for your language. Real lint and type errors beat guesses.
 - **Teach it once:** put conventions in a [steering doc](steering.md) (or ask codepilot to "add that to
-  steering"); use "remember" for quick facts.
+  steering"); for anything else it should keep, say "remember that…" (see [Memory](#memory)).
 - **Read approvals,** especially `run_command`.

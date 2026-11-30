@@ -26,13 +26,26 @@ One branch and PR per numbered task, in this order, each merged before the next 
     default; notes imported once, renamed and kept, again after they are written again, a secret's line skipped by its
     number, a long line kept whole, no file; settings without a file, saved, a bad file or value; new memories counted
     for Tidy)_
-- [ ] 2. What codepilot is given, and its three tools (`feature/memory-prompt`)
+- [x] 2. What codepilot is given, and its three tools (`feature/memory-prompt`)
   - Test first (unit): the system block in place of notes; frozen for the session; the next turn context names a
-    change; `remember` with `updates`, `read_memory`, `forget`; Off offers no tool; events; the system prompt and tool
-    list byte-identical within a session; `explore` gets `read_memory` only.
+    change; `remember` with `updates`, `read_memory`, `forget`; Off refuses each tool, the tool list unchanged; events;
+    the system prompt and tool list byte-identical within a session; `explore` gets `read_memory` only.
   - `codepilot/memory_tools.py` (new), `prompts.py` (the rule block, the memories block), `agent.py` (`_system`,
-    `_turn_context`: wiring), `tools.py` (the three entries), `context.py` (`NEVER_CLEAR`); `docs/usage.md` (Memory).
+    `_session_system`, `_turn_context`: wiring), `tools.py` (the three entries), `context.py` (`NEVER_CLEAR`),
+    `modes.py` (`BLOCKED_TOGETHER`), `store.py` (`add_note` removed); `docs/usage.md` (Memory),
+    `docs/configuration.md`, `docs/security.md`, `docs/skills-and-modes.md`.
   - _Requirements: 1.3, 1.8, 2.1, 2.2, 2.3, 3.1, 3.5, 3.6, 4.4, 5.3_
+  - _Tests: tests/test_memory_tools.py (remember saves and says kind and scope, with its event and change; `updates`
+    renames and says which; a secret refused saying what, never repeating it; the wrong scope for a kind; no folder,
+    only global; the tool's description gives the kinds and the scope rule; read_memory gives the whole memory, sets
+    `used`, adds a read event; an unknown name; an overridden global one by scope; forget with its reason and a change
+    that undoes exactly; an unknown name; Off: each of the three refuses and saves nothing, the tool list is the same
+    and nothing is given; every built-in mode keeps all three; a custom mode blocking remember blocks forget but not
+    read_memory; explore gets read_memory only and its read is shown; read_memory never cleared; the static rule block;
+    the memories block where the notes were, before the summary; notes imported when the first prompt is built; an
+    added folder's memories not given; the system prompt and tool list byte-identical across a turn that saves; the
+    model not told again of its own change; the next turn names a forget, a change and another session's save, once;
+    Off and On mid-session told in the turn context, the system prompt unchanged)_
 - [ ] 3. Every memory in the chat and in the Memory view (`feature/memory-view`)
   - Test first (unit, Playwright): the chat line with its scope, and Show, Edit, Move, Forget, Undo; a global memory
     seen from a second folder; the "memories read" chip; Ask first's
