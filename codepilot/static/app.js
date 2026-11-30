@@ -2470,6 +2470,7 @@ function termView(id) {
     const fit = new FitAddon.FitAddon();
     xterm.loadAddon(fit);
     xterm.open(el);
+    registerUrlLinks(xterm); // termlinks.js
     // ⇧⌘P (commands, palette.js) is the app's here too: elsewhere than a Mac the terminal would send it as Ctrl+P.
     xterm.attachCustomKeyEventHandler((e) =>
       !(e.shiftKey && (isMac ? e.metaKey : e.ctrlKey) && e.key.toLowerCase() === "p"));

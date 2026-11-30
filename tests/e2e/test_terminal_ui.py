@@ -196,3 +196,42 @@ def test_any_key_closes_an_exited_terminal(page, server, session):
     page.keyboard.press("x")
     page.locator("#termEmpty").wait_for()
     assert server_terminals(server) == []
+
+
+def test_url_in_terminal_is_cmd_clickable(page, server, session):
+    """Cmd/Ctrl-clicking a URL in the terminal opens it in a new tab; plain clicks do nothing."""
+    open_app(page)
+    page.click("#terminalTabBtn")
+    page.locator(f"{PANE} .xterm-screen").wait_for()
+    run(page, "echo http://localhost:9999/path")
+    wait_output(page, "localhost:9999")
+
+    opened = page.evaluate("""() => {
+      window.__opened = null;
+      window.open = (url, target, features) => { window.__opened = url; window.__how = [target, features]; return null; };
+
+      const v = [...terms.views.values()].find(v => !v.el.hidden);
+      if (!v) return "no terminal view";
+      const provider = termLinkProvider;
+      if (!provider) return "no link provider";
+
+      const buf = v.xterm.buffer.active;
+      for (let y = 0; y < buf.length; y++) {
+        const line = buf.getLine(y);
+        if (!line || !line.translateToString(true).includes("localhost:9999")) continue;
+        let found = null;
+        provider.provideLinks(y, (links) => {
+          found = (links || []).find(l => l.text.includes("localhost:9999")) ?? null;
+        });
+        if (found) {
+          found.activate(new MouseEvent("mouseup"), found.text);
+          if (window.__opened) return "plain click opened: " + window.__opened;
+          found.activate(new MouseEvent("mouseup", { metaKey: true }), found.text);
+          return window.__opened ? [window.__opened, ...window.__how] : "activate did not call window.open";
+        }
+      }
+      return "url not found in buffer";
+    }""")
+
+    # A new tab, with no way back to this page: a page opened from the terminal can't redirect codepilot's tab.
+    assert opened == ["http://localhost:9999/path", "_blank", "noopener,noreferrer"], f"got: {opened}"
