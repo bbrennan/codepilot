@@ -2087,7 +2087,7 @@ async function renamePath(rel) {
 }
 async function deletePath(rel, isDir) {
   if (!needFolder()) return;
-  const inside = (t) => t.kind === "file" && (t.path === rel || t.path.startsWith(rel + "/"));
+  const inside = (t) => t.path && (t.path === rel || t.path.startsWith(rel + "/"));  // matches file, image and binary tabs
   const unsaved = state.tabs.some((t) => inside(t) && t.dirty);
   const ok = await confirmDialog(`Delete ${base(rel)}?`, `${isDir ? "The folder and everything in it move" : "It moves"} to codepilot's trash (~/.codepilot/trash), so you can undo.${unsaved ? " Unsaved edits will be lost." : ""}`, "Delete");
   if (!ok) return;
@@ -2470,6 +2470,7 @@ function termView(id) {
     const fit = new FitAddon.FitAddon();
     xterm.loadAddon(fit);
     xterm.open(el);
+    registerUrlLinks(xterm); // termlinks.js
     // ⇧⌘P (commands, palette.js) is the app's here too: elsewhere than a Mac the terminal would send it as Ctrl+P.
     xterm.attachCustomKeyEventHandler((e) =>
       !(e.shiftKey && (isMac ? e.metaKey : e.ctrlKey) && e.key.toLowerCase() === "p"));

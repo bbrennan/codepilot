@@ -342,6 +342,30 @@ def test_a_binary_file_opens_as_a_binary_file_not_as_text(page, server, session)
     assert page.locator(f"#fEdit, #fAsk, {EDITOR}, #editor .code-view").count() == 0  # nothing to edit or read as text
 
 
+def test_deleting_an_image_file_closes_its_tab(page, server, session):
+    (server.repo / "photo.png").write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x00" * 64)
+    open_app(page)
+    page.click("#tree [data-file='photo.png']")
+    page.locator("#editorTabs [data-tab='file:photo.png']").wait_for()  # image tab is open
+    page.locator("#tree [data-file='photo.png']").click(button="right")
+    menu(page, "Delete")
+    confirm(page)
+    page.locator("#tree [data-file='photo.png']").wait_for(state="detached")
+    page.locator("#editorTabs [data-tab='file:photo.png']").wait_for(state="detached")  # tab must close
+
+
+def test_deleting_a_binary_file_closes_its_tab(page, server, session):
+    (server.repo / "data.bin").write_bytes(bytes(range(256)) * 4)
+    open_app(page)
+    page.click("#tree [data-file='data.bin']")
+    page.locator("#editorTabs [data-tab='file:data.bin']").wait_for()  # binary tab is open
+    page.locator("#tree [data-file='data.bin']").click(button="right")
+    menu(page, "Delete")
+    confirm(page)
+    page.locator("#tree [data-file='data.bin']").wait_for(state="detached")
+    page.locator("#editorTabs [data-tab='file:data.bin']").wait_for(state="detached")  # tab must close
+
+
 def test_a_file_that_isnt_utf8_is_shown_but_not_offered_for_editing(page, server, session):
     (server.repo / "latin1.txt").write_bytes("café crème\n".encode("latin-1"))
     open_app(page)

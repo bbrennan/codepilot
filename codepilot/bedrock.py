@@ -206,11 +206,13 @@ def _assemble(stream: Any) -> Iterator[dict]:
 
 
 def make_client(cfg: Config, service: str) -> Any:
-    """Build a boto3 client for the configured profile/region, using OS trust store if asked."""
+    """Build a boto3 client for the configured profile/region, using OS trust store if asked.
+
+    Callers must call ``prepare_tls(cfg)`` once at startup, **before** importing boto3, so truststore's
+    ssl.SSLContext replacement is in place before botocore captures its own reference.
+    """
     import boto3
     from botocore.config import Config as BotoConfig
-
-    prepare_tls(cfg)
     session = boto3.Session(profile_name=cfg.profile, region_name=cfg.region)
     kwargs: dict[str, Any] = {
         "config": BotoConfig(read_timeout=600, connect_timeout=20, retries={"max_attempts": 6, "mode": "adaptive"}),
